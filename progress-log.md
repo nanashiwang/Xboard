@@ -15,7 +15,9 @@
 
 0.1.27 将 5 秒保留为慢响应阈值。成功时还回读固定目标的 204 校验记录，避免把表中的 200 误报为通过。504、本次不可达、本地错误各自显示；TCP 入口照常单测。对照只验证显示与时限，不代表生产线路质量变化。[测速决定](./.agents/notes/implemented/feature/2026-11-22-capybara-probe-refresh.md)
 
-本地前端 92 项、发布脚本 17 项通过，前端生产构建通过。Rust 76 项通过，2 项按原设置忽略；真实内核回归覆盖慢速成功、拒连、超时、错误目标状态和控制器错误。提交时 GitHub 四目标构建待核验。仓库缺少正式 Mac 签名所需的两项 Secrets，0.1.27 Release、安装包发布及生产客户端验收待完成。
+本地前端 92 项、发布脚本 17 项通过，前端生产构建通过。Rust 76 项通过，2 项按原设置忽略。真实内核回归覆盖慢速成功、拒连、超时、错误目标状态和控制器错误。760×620 浏览器预览中，明暗主题的慢响应和超时文字均可见，节点行无横向溢出。本机另行构建 arm64 App 与 DMG，核对版本 0.1.27，镜像通过 hdiutil 校验。
+
+12 月 1 日，[功能提交 5ffa2b8](https://github.com/nanashiwang/Xboard/commit/5ffa2b89f2f02ba21458005c65c9f33a533f14c4) 已推送 master，README 和本日志已按该提交回读。[笔记检查](https://github.com/nanashiwang/Xboard/actions/runs/46456782700)及[四目标桌面构建](https://github.com/nanashiwang/Xboard/actions/runs/46456782718)通过，四份 Actions 构建产物均已上传。Apple Silicon 首轮因 GitHub runner 容量不足取消，在同一提交单独重跑后通过。正式发布仍缺仓库 Actions Secrets `APPLE_CERTIFICATE` 和 `APPLE_CERTIFICATE_PASSWORD`。0.1.27 尚无 Release，未更新官网、未在生产客户端升级验收。当前公开版本仍为 [0.1.25](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.25)。
 
 <a id="stage1-mobile-loss-20261130"></a>
 
