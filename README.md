@@ -10,7 +10,7 @@
 
 卡皮巴拉 0.1.25 首页要求所选节点在 5 秒内完成 HTTPS 检测。五条普通线路各测三轮，7/15 次通过；同一内核与目标另用 12 秒测，12/15 次通过。当时 Shadowrocket 使用 TCP 测速。Wi-Fi 直连共享入口也观察到响应超时，生产监控同期通过五条普通线路的出口 IP 和 UDP 检查。[本机与生产对照](./progress-log.md#desktop-node-timeouts-20261124)
 
-0.1.27 源码将首页联网检测延长到 12 秒。确认 HTTP 204 后，超过 5 秒的结果显示「响应慢」及实测毫秒数。达到期限显示「超时（12 秒）」，内核提前报告线路失败时显示「本次不可达」。入口 TCP 独立显示。四目标构建通过，正式 Release 待 Mac Developer ID 签名材料就绪。[复测与发布状态](./progress-log.md#desktop-probe-window-20261130)
+0.1.27 源码将首页联网检测延长到 12 秒。确认 HTTP 204 后，超过 5 秒的结果显示「响应慢」及实测毫秒数。达到期限显示「超时（12 秒）」，内核提前报告线路失败时显示「本次不可达」。入口 TCP 独立显示。点击连接或节点后，系统代理一开启即显示已连接，外网检测后台进行；套餐状态较新时连接前跳过账号同步。四目标构建通过，正式 Release 待 Mac Developer ID 签名材料就绪。[复测、连接优化与发布状态](./progress-log.md#desktop-probe-window-20261130)
 
 ### 英国家宽出口已上架 · [桌面 0.1.24](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.24)
 
@@ -359,6 +359,7 @@ Xboard is a modern panel system built on Laravel 12, focusing on providing a cle
 - [决策笔记说明](./docs/AGENT_NOTES.md)与[本次接入决策](./.agents/notes/implemented/process/2026-10-17-project-decision-kit.md)：说明记录方式、工具来源和维护边界。
 - 工具源码：[nanashiwang/new-api · scripts/agent-workflow/](https://github.com/nanashiwang/new-api/tree/project-decision-kit-v1.0.1/scripts/agent-workflow)；[v1.0.1 Release](https://github.com/nanashiwang/new-api/releases/tag/project-decision-kit-v1.0.1)。该版本号属于工具包。
 
+
 ### 办公网域名自动直连（2026-10-27）
 
 用户反馈办公网站退出客户端后可访问，其他客户端 PAC/系统代理正常，并指出不应要求用户修改电脑配置。0.1.11修复域名解析到内网地址时被 no-resolve 规则漏过的问题：规则与全局自动直连内网，全局公网仍走已选节点；直连默认系统 DNS，保留订阅显式解析设置。公司域名与访问参数不写入代码或文档。仅企业 DNS 可解析的域名仍可能需要显式直连规则；不把隔离复现当成用户故障电脑的完整根因确认。见[决定](./.agents/notes/implemented/bug-fix/2026-10-27-capybara-private-network-routing.md)和[进展](./progress-log.md#2026-10-27办公网域名自动直连)。本地前端75/脚本16/Rust59及构建通过；[四目标构建](https://github.com/nanashiwang/Xboard/actions/runs/40479066479)与[0.1.11正式Release](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.11)已完成，18附件摘要、四目标签名与固定提交源码包已核验。官网/应用内更新源未同步，Windows公司网络仍待升级复测。
@@ -369,7 +370,7 @@ Xboard is a modern panel system built on Laravel 12, focusing on providing a cle
 
 ### Windows 本机调用502修复（2026-10-27）
 
-用户随后反馈元衡本地15721返回裸502 Unknown error。本轮系统/已安装版本确认尚未收到，按此前Windows场景审查并复现另一缺陷：0.1.8修复单地址后，原生HTTP应用能识别系统代理，但没有显式回环例外时，Codex到元衡的本机请求也会进入Mihomo，全局模式可返回空502。上一轮只测了外网代理匹配，漏了本机URL路径；不能把裸502直接归为OpenAI上游。
+用户随后反馈元衡本地15721返回裸502 Unknown error。用户已补充确认在Windows升级0.1.8并断开重连后仍报错。源码审查与隔离测试复现另一缺陷：0.1.8修复单地址后，原生HTTP应用能识别系统代理，但没有显式回环例外时，Codex到元衡的本机请求也会进入Mihomo，全局模式可返回空502。上一轮只测了外网代理匹配，漏了本机URL路径；不能把裸502直接归为OpenAI上游。
 
 0.1.9保留原代理例外并补齐localhost/IPv4/IPv6本机地址，断开恢复原值，兼容旧恢复记录并保留用户后来修改的例外。真实matcher和隔离Mihomo对照证明本机请求需绕过代理、chatgpt.com仍需代理；用户故障电脑尚未复验。检查、发布与更新源状态见[进展](./progress-log.md#2026-10-27windows-本机调用502修复)，沿用[Windows兼容决定](./.agents/notes/implemented/bug-fix/2026-10-27-capybara-windows-proxy-compat.md)。
 
@@ -377,7 +378,7 @@ Xboard is a modern panel system built on Laravel 12, focusing on providing a cle
 
 ### Windows 原生应用代理兼容修复（2026-10-27）
 
-用户确认同一节点在 v2rayN 正常，而卡皮巴拉规则/全局模式下 YuanHeng 的 Codex /responses 连接超时，浏览器正常。已用 YuanHeng 锁定的真实网络库复现：旧 Windows 分协议 ProxyServer 无法被当作单个代理地址解析，可能绕过代理直连。0.1.8 改用统一回环地址，并兼容恢复旧格式；没有据通用错误提示调整 DNS 或节点。升级后断开再连接应用新设置，故障电脑的真实请求仍待复验。
+用户确认同一节点在 v2rayN 正常，而卡皮巴拉规则/全局模式下 YuanHeng 的 Codex /responses 连接超时，浏览器正常。已用 YuanHeng 锁定的真实网络库复现：旧 Windows 分协议 ProxyServer 无法被当作单个代理地址解析，可能绕过代理直连。0.1.8 改用统一回环地址，并兼容恢复旧格式；没有据通用错误提示调整 DNS 或节点。用户随后确认升级0.1.8并断开重连后仍报502，后续0.1.9回环修复及待验状态见上节。
 
 本地前端74项、脚本16项、Rust53项及类型/构建通过；Windows CI54项通过，四目标构建完成。[0.1.8正式Release](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.8)的18附件、四目标签名和GitHub上传摘要均已核验，包含0.1.7的节点点击连接改进。应用内更新源已同步0.1.8，两域索引一致，12文件SHA、4目标签名和10次Range通过；官网PHP下载页未部署。完整状态见[进展](./progress-log.md#2026-10-27windows-原生应用代理兼容修复)与[修复决定](./.agents/notes/implemented/bug-fix/2026-10-27-capybara-windows-proxy-compat.md)。
 
@@ -448,6 +449,10 @@ Xboard is a modern panel system built on Laravel 12, focusing on providing a cle
 ### 卡皮巴拉授权页自动关闭（2026-10-26）
 
 官网授权接口确认成功后，授权页自动尝试关闭，客户端继续独立兑换登录结果，无需升级现有 0.1.1 客户端。失败、过期和取消不自动关闭；浏览器限制关闭时保留明确的成功提示，避免重复授权。登录/注册跳转使用 replace 减少临时历史，网页不接触客户端令牌。本地网页 14 项、后端授权及并发 9 项 / 110 断言通过；Chrome 隔离页面确认新标签授权后消失，受限页面保留成功提示。官网双架构镜像与专项 CI 已通过，生产运行 d01331a 并 Healthy；主备域 v3 脚本逐字节匹配。正式 Chrome 临时请求批准后标签页自动关闭，随后取消该请求且未兑换设备令牌；现有客户端登录不受影响。详见[进展](./progress-log.md#2026-10-26卡皮巴拉授权页自动关闭)与[授权决定](./.agents/notes/implemented/feature/2026-10-25-capybara-browser-login.md)。
+
+### Clash 的 TUN 与系统代理反馈（2026-10-22）
+
+用户反馈「TUN 开关灰色，未开系统代理时无法使用」，目前只确认客户端称为 Clash，具体分支、版本与操作系统待补充。仓库默认 Clash / Clash Meta 模板未配置 TUN，订阅生成器未发现控制客户端 TUN 按钮可用性的逻辑；下载引导明确要求导入后开启系统代理。未启用 TUN、系统代理或应用自身代理时，浏览器流量通常不会进入 Clash，不能据此认定节点故障。TUN 灰色先检查对应客户端的服务模式、权限及内核状态；生产自定义模板和对方实际运行配置尚未核验，暂不改订阅。证据与后续见[排查记录](./progress-log.md#2026-10-22clash-tun-灰色与系统代理反馈核对)。
 
 ### 卡皮巴拉开机自启与后台运行（2026-10-26）
 
@@ -681,6 +686,14 @@ python3 .agents/workflow.py verify
 
 配置、证书维护与回退见[第一阶段运维](./docs/zh-CN/installation/vpn-stage1.md)、[决策笔记](./.agents/notes/implemented/architecture/2026-10-17-stage1-replacement.md)和[验证记录](./progress-log.md)。本次只调整生产配置并同步运维文档，不更新应用版本或创建 GitHub Release。
 
+### 自有节点与香港入口（2026-10-17）
+
+自有服务器节点现采用 `hk.taige.us:443` 的 VLESS / WebSocket / TLS 入口：12 条美国线路通过 WireGuard 加密隧道到对应出口，1 条香港线路使用本地出口，另保留 4 条 `edge.taige.us` CF 备用线路。公开订阅不再包含美国后端直连 IP；域名和 TLS 并不保证入口无法识别，目标网站仍能看到出口 IP，主线路共享香港带宽。
+
+四个在售套餐可见节点数保持为 **14 / 15 / 16 / 17**，现有两个付费用户各有 14 条线路。用户需更新原订阅并重新选择带「香港入口」或「CF备用」的节点。Windows 机器保持原用途，不作为节点；第三方出口自动导入维持停用。
+
+架构、端口隔离和局部回退见[香港入口运维](./docs/zh-CN/installation/hong-kong-ingress.md)与[决策笔记](./.agents/notes/implemented/architecture/2026-10-17-owned-hk-wireguard-ingress.md)；实际验证结果见[进展记录](./progress-log.md)。本次是生产配置调整，仓库仅同步运维记录，没有更新应用二进制或发布新版本。
+
 ### 安卓 Clash Meta 下载等待排查（2026-10-18）
 
 手机日志确认两类异常：`services.googleapis.cn` 被 `.cn → DIRECT` 规则提前匹配，约 31 秒内出现 38 次 DNS 失败；另有 1 次入口 TCP 建连超时和 2 次 UDP 代理客户端建立超时。仓库默认 Clash 模板的规则顺序与日志一致，服务器侧独立 DNS 查询能解析该 Google 域名。该采样实际是规则模式和美国 01，没有覆盖用户另述的全局 / CN2 对照，也未捕获视频或应用包下载请求，因此尚不能把全部故障归为单一原因。证据、修复方向与验收边界见[安卓下载排查记录](./progress-log.md#2026-10-18安卓-clash-meta-下载等待日志排查)。后续修复已更新线上 Clash Meta 模板：Google 域名优先分流、双境外 DoH 经所选代理组、节点域名独立解析。实际重新下载的订阅通过双版本内核检查，美国 02 / CN2 的有限下载和 YouTube 连通性复测成功；用户已在安卓手机更新订阅并重连后确认：Play 下载与 YouTube 视频均恢复。实现与取舍见[修复笔记](./.agents/notes/implemented/bug-fix/2026-10-18-clashmeta-google-dns.md)，新安装默认使用 [Clash Meta 模板](./resources/rules/default.clashmeta.yaml)。 构建与手机验收状态见[修复交付记录](./progress-log.md#2026-10-18clash-meta-google-分流与代理-dns-修复)。
@@ -805,7 +818,6 @@ Mac 补充核对：本机 Applications 副本为 0.1.13，运行中的项目构�
 
 独立服务器公网260项检查全部通过，两台各10组在重启后复验通过，原服务PID和配置摘要保持；Mac直连仍有间歇超时，不能视为国内稳定性验收。原Xboard线路回归中本次相关美国10（#322）HTTPS/UDP通过，全流程因香港#325和拓展#392失败，未宣称全站通过。参见[验证与进展](./progress-log.md#2026-11-18家宽代理预览与双协议端点)、[界面决定](./.agents/notes/implemented/feature/2026-11-18-residential-proxy-workspace.md)与[部署决定](./.agents/notes/implemented/architecture/2026-11-18-dual-protocol-proxy-endpoints.md)。本轮没有正式应用代码或安装包变更，客户端仍0.1.14，未创建应用Release。
 <!-- proxy-workspace-20261118:end -->
-
 <!-- local-review-20261118 -->
 ### 本地完整体验环境（2026-11-18）
 
@@ -813,7 +825,6 @@ Mac 补充核对：本机 Applications 副本为 0.1.13，运行中的项目构�
 
 macOS Apple Silicon 客户端 0.1.14 已本地构建，产物为 `desktop/capybara/src-tauri/target/release/bundle/macos/Capybara.app`。原生客户端仍连接线上账号服务，本地账号仅用于网站；1420 页面使用模拟数据。新增家宽代理仍是独立设计预览，未接入真实购买、自动分配与原生连接。未发布新版本或部署生产。见[本地验收](./progress-log.md#2026-11-18本地完整体验环境)。
 <!-- /local-review-20261118 -->
-
 <!-- proxy-sales-20261118:start -->
 ### 家宽代理正式接入（2026-11-18，已上线）
 

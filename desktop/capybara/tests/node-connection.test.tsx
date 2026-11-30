@@ -310,3 +310,30 @@ it("系统代理已开启但检测失败时显示连接待检查，仍提供断�
     ).toBe(false);
     expect(nodeButton("美国 02").getAttribute("aria-pressed")).toBe("true");
 });
+
+it("点击节点后先显示检测中，后台检测结果由状态轮询带回", async () => {
+    vi.useFakeTimers();
+    select = async (args) => {
+        const result = connectedResult(String(args.name));
+        backend = { ...backend, connection_checking: true };
+        return { ...result, view: structuredClone(backend) };
+    };
+    await mount();
+    await act(async () => nodeButton("美国 02").click());
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+    expect(
+        screen.getByText("已连接 · 检测中", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    backend = {
+        ...backend,
+        connection_checking: false,
+        connection_error: "线路暂时无法访问检测站点，可切换线路或重试",
+    };
+    await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(
+        screen.getByText("连接待检查", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+});

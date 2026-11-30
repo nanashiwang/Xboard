@@ -1,3 +1,17 @@
+<a id="capybara-instant-connect-20261201"></a>
+
+## 2026-12-01 卡皮巴拉连接即时反馈
+
+[同节点对照](#same-node-sr-compare-20261201)确认慢在连接流程：点击连接或未连接时点节点会依次同步账号（实测每次约 2–3 秒，偶尔超 5 秒）、选择节点、开启系统代理、经节点访问 204（最长 12 秒），完成后才显示已连接。已连接切换节点不再同步和检测，本身很快。
+
+原生将 `activate_connection` 的检测参数去掉，系统代理开启后立即返回，设置 `connection_checking`。`connect_to` 返回控制器与 generation，命令释放 Runtime 锁后启动后台检测。检测完成前再次断开、连接、关停或手动检测都会递增 generation，过期结果被丢弃；控制器已变化或连接已断开时同样丢弃。结果由 2 秒 `snapshot` 轮询带回界面。检测失败沿用「连接待检查」和原有错误文字。最近一次账号同步在 60 秒内、成功、套餐为 active、内核已就绪时，连接前跳过 `self.sync()`。任一条件不满足时，仍按原流程先同步。
+
+前端 `connection_checking` 默认 false。已连接且 checking 时，状态显示「已连接 · 检测中」，节点副标题「正在检测线路…」。检测按钮转圈且不可点击。检测失败沿用「连接待检查」，成功显示「已连接」。Dev 预览模仿了 2.5 秒检测窗口。
+
+原生更新了现有 4 项测试并补 2 项：过期 generation 或控制器已变化时结果被丢弃；`subscription_fresh` 的边界（60 秒、时钟回拨、同步错误、非 active、内核未就绪）。前端补 2 项：检测中→已连接、检测中→连接待检查。浏览器预览验证了明暗主题下「检测中」和按钮转圈。尚未在打包后应用实测点击到显示已连接的耗时。原生 77 项通过，前端 94 项通过，生产构建与 clippy、发布脚本检查通过。
+
+更新决策笔记 `.agents/notes/implemented/feature/2026-12-01-capybara-instant-connect.md`，接管[点击节点即连接](../.agents/notes/implemented/feature/2026-10-27-capybara-select-connect.md)的部分决定（连接前账号同步和检测完成才显示已连接），并在[节点准备](../.agents/notes/implemented/feature/2026-10-26-capybara-ready-nodes.md)加入互链说明。同步 `docs/FEATURE_MAP.md`、`README.md`、`desktop/capybara/README.md` 和 `desktop/capybara/RELEASE_NOTES.md`。发布状态见下条记录，待提交推送。
+
 <a id="same-node-sr-compare-20261201"></a>
 
 ## 2026-12-01 卡皮巴拉与 Shadowrocket 同节点对照
@@ -956,6 +970,7 @@ HTTP 样本：Go/备用 app.capybarahub.fyi 的授权页、授权 JS、健康及
 
 每次完成后先回读本地文档，再在推送后按提交版本从 GitHub 回读 README.md 与 progress-log.md。未运行的检查、未完成的构建、未发布的版本和未部署的代码须明确区分；不记录密钥或用户凭据。
 
+
 ## 2026-10-27：办公网域名自动直连
 
 用户反馈 Windows 办公网站在客户端运行时 ERR_CONNECTION_CLOSED，退出后恢复，v2rayN 的 PAC 和系统代理均正常；用户拒绝手动设置电脑代理例外作为使用步骤。独立 DNS 查询显示反馈域名返回内网地址，公开记录仅保存通用机制，不记录企业域名、IP、路径或参数。默认订阅的私网规则含 no-resolve，域名可在后续 GEOIP 才被解析，最终错误落到代理；固定内核隔离对照复现该问题。用户所述直连也失败尚无现场日志，不能断言全部模式具有同一根因。
@@ -980,7 +995,7 @@ HTTP 样本：Go/备用 app.capybarahub.fyi 的授权页、授权 JS、健康及
 
 ## 2026-10-27：Windows 本机调用502修复
 
-用户在0.1.8交付后报告两次 `502 Bad Gateway: Unknown error`，URL为本机15721的/v1/responses。已询问系统、是否安装0.1.8并断开重连，本轮尚未得到确认；按前述Windows环境继续源码与隔离验证，不将本机Mac日志代作用户现场。只读审查YuanHeng源码：正常转发失败含Provider/model/cause，即使上游空502也富化；旧v0.1.74/v0.1.101亦有该路径，不能只因Core旧版本解释裸错误。
+用户在0.1.8交付后报告两次 `502 Bad Gateway: Unknown error`，URL为本机15721的/v1/responses。用户随后回复“Windows，已更新并重连”，确认502发生于Windows安装0.1.8并断开重连之后；尚未反馈0.1.9使用结果。排查沿用源码与隔离验证，不将本机Mac日志代作用户现场。只读审查YuanHeng源码：正常转发失败含Provider/model/cause，即使上游空502也富化；旧v0.1.74/v0.1.101亦有该路径，不能只因Core旧版本解释裸错误。
 
 Capybara未设置ProxyOverride。单地址修复后，Codex自身也能识别代理，若缺显式本机旁路，http://127.0.0.1:15721可能先进入Mihomo；全局模式不使用订阅的127/8 DIRECT规则。hyper-util0.1.20精确版本矩阵：空列表、<local>、127.*不能旁路本机IP；显式localhost/127.0.0.1/::1能旁路三个本机地址，chatgpt.com仍代理。内置Mihomo隔离复现只使用本机HTTP服务与不可达本机代理：直连200、全局代理空502、规则DIRECT回200。进程和临时配置已清理，没有真实模型调用或系统代理修改。该链路与用户错误吻合，当前用户实际例外/环境代理仍未读取。
 
@@ -1008,7 +1023,7 @@ Capybara未设置ProxyOverride。单地址修复后，Codex自身也能识别代
 
 实现提交 `c55963154a08aab7d4bbc2020ecee653e8b95034` 已推送master，README/progress按SHA从GitHub回读一致。此前0.1.7的Actions创建Release返回403，后由并行发布任务补发；本次直接复用成功push构建附件，以现有账户发布[0.1.8](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.8)。上传过程中原HTTP连接持续缓慢，保留草稿中已验证附件并改独立连接补传；未覆盖已有正确附件。正式发布前18附件全部uploaded，大小/SHA-256与本地逐项一致；4平台更新签名、分目标摘要、总摘要、中文说明和固定c559631源码包核验通过，不把草稿上传当发布成功。
 
-新增12个0.1.8静态分发条目，保留其他版本及客户端，更新索引放最后；沿用sync-downloads，仅同步应用安装包/更新源，不部署PHP下载页或改节点。4项下载同步回归和实际新索引引用校验通过。分发提交 `363c1d2` 已推送master并按SHA回读README/progress；[sync-downloads 40443179343](https://github.com/nanashiwang/Xboard/actions/runs/40443179343)成功。公网验收完成：taige.us的12个新版本文件完整下载并核对大小/SHA-256，4目标更新签名通过；taige.us与board.taige.us索引逐字节一致且版本0.1.8，两域五安装包共10次Range均206并与完整包前1024字节一致。应用内检查更新已可获取0.1.8，官网下载页的PHP应用未重新部署。用户Windows的真实Codex请求仍需安装0.1.8后断开重连复验；没有把公开下载验收写成故障电脑业务已恢复。
+新增12个0.1.8静态分发条目，保留其他版本及客户端，更新索引放最后；沿用sync-downloads，仅同步应用安装包/更新源，不部署PHP下载页或改节点。4项下载同步回归和实际新索引引用校验通过。分发提交 `363c1d2` 已推送master并按SHA回读README/progress；[sync-downloads 40443179343](https://github.com/nanashiwang/Xboard/actions/runs/40443179343)成功。公网验收完成：taige.us的12个新版本文件完整下载并核对大小/SHA-256，4目标更新签名通过；taige.us与board.taige.us索引逐字节一致且版本0.1.8，两域五安装包共10次Range均206并与完整包前1024字节一致。应用内检查更新已可获取0.1.8，官网下载页的PHP应用未重新部署。用户随后确认Windows升级0.1.8并断开重连后仍报502；后续回环缺陷与0.1.9发布见上节，故障电脑业务尚未确认恢复。
 
 ## 2026-10-27：卡皮巴拉点击节点即连接
 
@@ -1705,6 +1720,18 @@ README/progress-log 已按代码 SHA 从 GitHub 回读一致；最终验收记�
 
 边界：首版系统代理不等于 TUN；Linux 自动设置仅覆盖 GNOME/gsettings。签名自动更新、Windows 代码签名、macOS Developer ID 公证、真实账号与多系统代理权限、休眠/网络切换仍待验收。没有更改生产网站、客户端默认下载清单或现有用户安装。决策与取舍见[实施笔记](./.agents/notes/implemented/architecture/2026-10-23-capybara-desktop.md)。
 
+## 2026-10-22：Clash TUN 灰色与系统代理反馈核对
+
+用户转述 17:35–17:36 的反馈：「TUN 模式直接是灰的」「之前没点系统代理的时候，梯子直接用不了」，后续确认客户端称为 Clash。具体是否 Clash for Windows、Clash Verge Rev 或其他分支，以及系统、版本、TUN 截图、开启系统代理后的实际访问结果均未确认。
+
+- 当前 [Clash 模板](./resources/rules/default.clash.yaml)和 [Clash Meta 模板](./resources/rules/default.clashmeta.yaml)配置本地 mixed-port 与 rule 模式，没有 tun 字段。缺少该字段表示模板未主动配置 TUN，不等于禁用客户端的 TUN 功能。[ClashMeta 生成器](./app/Protocols/ClashMeta.php)读取模板后构造节点、代理组和规则，未发现将客户端 TUN 按钮置灰的逻辑。
+- [客户端下载引导](./app/Services/ClientDownloadService.php)明确要求导入后开启系统代理。普通应用若没有系统代理、TUN 或应用自身代理设置，流量通常不会进入 Clash；导入节点本身不完成系统流量接管。开启系统代理后若同一节点能访问目标站点，只能确认该次代理路径可用，不能推导所有节点或 TUN 都正常。
+- 查阅 Clash Verge Rev 官方[快速入门](https://www.clashverge.dev/guide/quickstart.html)及[服务模式说明](https://www.clashverge.dev/guide/term.html)：系统代理与 TUN 是不同的流量接管方式，服务模式让代理内核具备启动 TUN 所需权限。因此 TUN 灰色优先排查客户端本地服务、权限和内核状态；这只是排查方向，尚非该用户已证实的根因，也不能把 Verge 的菜单路径直接套用到未确认的 Clash 分支。
+- [模板模型](./app/Models/SubscribeTemplate.php)实际读取数据库中的自定义内容，[已有回归](./tests/Feature/Desktop/ClashMetaTemplateTest.php)确认保留已保存模板。本轮未访问生产数据库、未获取对方实际订阅或运行配置，不能仅凭仓库默认模板彻底排除配置影响。Sing-box 默认另有 TUN 入站，本结论限于当前 Clash 反馈。
+- 后续收集完整客户端名称/版本、操作系统、TUN 与服务状态截图，以及开启系统代理后同一节点的目标站点访问结果。若仍失败，再结合该次内核日志、实际规则/DNS 和节点链路定位；现阶段不修改订阅或生产服务。
+
+本轮仅同步核对记录与能力边界，无应用行为、配置格式或架构变更，不另建决策笔记。本地 `python3 .agents/workflow.py verify` 通过（16 篇笔记），本轮 10 处本地链接及锚点检查、`git diff --check` 通过，三份记录已回读。采用中文文档提交并推送 master，使用 `[skip ci]` 避免纯记录更新触发应用镜像重建；推送后按精确提交 SHA 回读 README/progress-log。没有执行客户端实测、PHP 业务测试、应用构建、GitHub Release 或生产部署，不更新应用版本。已有香港入口未提交改动保持原归属。
+
 ## 2026-10-22：网站 Flawless 灰云入口准备
 
 用户提供 flawless_la_01 密钥引用和 155.103.118.155 / root / 22，要求网站灰云经该跳板访问。已用现有密钥和严格 SSH 主机校验登录；未输出或提交密钥。现场确认跳板共用 newapi、MetaR、ChatShare 等多个 HTTPS vhost，故采用新增 taige.us 独立 HTTP 反代，不改现有 443 监听结构。board.taige.us 保留 CF 兼容路径，VPN 节点域名和套餐不变。
@@ -2079,6 +2106,38 @@ IPv4 trace 的 colo 为 LAX，业务响应 CF-Ray 后缀出现 LAX/SJC/LHR；IPv
 - 后续业务改动按能力地图定位，更新对应记录并执行相关测试；结构检查不能代替支付结算、节点连通、权限或浏览器验收。
 - 如需强制合并门禁，应另行配置分支保护；如需 GitHub Release，应先补齐版本来源、标签规范、中文说明和附件发布流程。
 - 工具包版本：**v1.0.1**；Xboard 源码版本：本次不手动调整，镜像沿用既有流水线自动生成版本；GitHub Release：本次不创建；生产部署：本次未执行。
+
+## 2026-10-17：自有香港域名入口与 WireGuard 出口
+
+### 用户反馈与方案
+
+用户要求仅使用自有服务器，排除次日到期机器，Windows 保持原用途；随后要求将 IP 直连节点改成自有香港域名入口，并保持已购套餐可用。入口与出口职责分开：服务器管理登记机器身份和同步状态，节点管理维护协议、订阅展示、权限组及后端关联。
+
+复用香港 Nginx 的有效证书、现有用户 UUID、机器同步及父子节点机制；12 条美国线路经独立 WireGuard 隧道，香港本地线路走回环接口。拒绝仅替换 DNS 地址、明文公网转发和共享某个付费用户出口凭据的方案。具体取舍见[架构笔记](./.agents/notes/implemented/architecture/2026-10-17-owned-hk-wireguard-ingress.md)，部署与局部回退见[香港入口运维](./docs/zh-CN/installation/hong-kong-ingress.md)。
+
+### 已实施配置
+
+- 13 条原公开直连记录保留 ID，改为 `hk.taige.us:443` 的 VLESS / WebSocket / TLS，并关联 13 条隐藏后端。公开记录不再绑定运行机器，旧直连端口停止监听；4 条既有 CF 线路保留为备用。
+- 12 条美国隧道采用精确 `/32` AllowedIPs，不替换默认路由；独立 `inet` 防火墙只允许隧道或回环访问后端，并覆盖 IPv6。节点启动依赖防火墙加载成功，不清空其他规则。
+- TLS 证书严格校验，客户端使用正确的 SNI/Host 和支持时的 Chrome uTLS。协议及域名不代表无法识别或防封保证；美国出口仍对目标网站可见，主线路共享香港带宽。
+- 第三方出口自动导入维持禁用，节点自定义第三方 outbound 数量为零；Windows 未接入节点，独享家宽套餐维持停止展示与销售。
+- 首次事务切换遇到 `(type, code)` 唯一约束并完整回滚；按项目复制语义将公开节点兼容编号置空后，切换成功。没有整库回滚或覆盖用户、订单和用量。
+
+### 生产验证证据
+
+- 12 条 WireGuard 隧道握手与连通通过。13 条新入口逐一完成严格 TLS 下的 HTTPS 代理请求，实际出口与各自服务器一致。
+- 13 条线路均通过 SOCKS5 UDP ASSOCIATE → XUDP → 普通 DNS 查询；第二个现有付费用户额外通过首末两条线路，随机无效 UUID 被拒绝。OpenDNS 出口查询超时，因此本次不声称 UDP 出口 IP 已单独测定。
+- 两名现有付费用户各可见 14 条实际节点；权限组 1–4 分别为 14/15/16/17 条。14 台启用的 Linux 机器心跳新鲜，Windows 保持停用。
+- 13 台机器分别通过 `systemctl is-active --quiet` 核对节点、Nginx、防火墙和 WireGuard；原 11 台美国机器的 CPA 和独立 sing-box 也正常。新后端 31443 监听，旧直连 24443 已停止监听。
+- 从独立面板 Linux 主机检查全部 13 台机器的 31443/24443 公网 TCP 均不可访问；真实香港代理请求可通过私网后端。没有将启用 TUN 的本地 Mac 连接结果作为公网隔离证据。
+- CF 基础备用线经完整 HTTPS 代理请求返回原自有七云美国出口，仍独立可用。
+- 实际订阅的首轮 sing-box 1.13.19 内核检查发现原 DNS 模板仍使用 legacy 格式，需迁移模板后重验；这一问题与已经通过的 VLESS 后端测试分开记录。
+
+### 交付边界与后续
+
+用户需要更新原订阅并重新选择「香港入口」或「CF备用」线路。未做大陆运营商速度测试、全机重启演练、逐字节计费对账或所有客户端版本兼容验证。香港仍是主入口的单点与共享带宽瓶颈；原有备份和逐节点回退方案保留，不能用旧整库备份覆盖新订单与用量。
+
+本次仓库只同步运维文档和架构记录，不更新应用二进制或版本号，不新建 GitHub Release；检查、提交、推送及最终订阅结果在完成后补记。
 
 ## 2026-10-17（晚间）：当前节点上传异常只读排查
 
@@ -2491,7 +2550,6 @@ PHP 8.2.33 下专属并发、订单/支付和失败分页共 **55 项测试、27
 
 本次中文提交只含本任务预览/脚本/笔记/记录，原有已暂存和未提交改动保留。提交前执行工作区与独立提交快照检查；推送master后按精确SHA从GitHub回读README/progress-log。提交/推送及回读最终状态由交付回复报告。此轮为静态预览与独立服务运维，应用和客户端版本未改（客户端0.1.14），未构建新应用镜像、安装包或GitHub Release。
 <!-- proxy-workspace-20261118:end -->
-
 <!-- local-review-20261118 -->
 ## 2026-11-18：本地完整体验环境
 
@@ -2501,7 +2559,6 @@ PHP 8.2.33 下专属并发、订单/支付和失败分页共 **55 项测试、27
 
 原生客户端仍连接线上账号源，本地网站与客户端模拟页不是联调环境；家宽代理仍为独立预览，沿用[设计决定](./.agents/notes/implemented/feature/2026-11-18-residential-proxy-workspace.md)。真实支付和节点连接未接入。仅进行本地构建与体验，不升级版本、不发行 Release、不部署生产。工作流结构检查通过；此次文档提交与推送状态以对应 Git 提交为准，未执行新的 GitHub Actions 或 Release 验收。
 <!-- /local-review-20261118 -->
-
 <!-- proxy-sales-20261118:start -->
 ## 2026-11-18：家宽代理正式接入
 

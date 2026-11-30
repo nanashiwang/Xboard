@@ -29,6 +29,7 @@ export type View = {
     sync_error_code?: string | null;
     connection: "connected" | "disconnected";
     connection_error: string | null;
+    connection_checking?: boolean;
     proxy_id?: number | null;
     proxy_relay?: string | null;
     proxy_address?: string | null;
@@ -198,7 +199,9 @@ export function statusMessage(view: View) {
                 : "准备好了，随时出发",
         text:
             view.connection === "connected"
-                ? "系统代理已开启，可以随时切换节点或检测连接。"
+                ? view.connection_checking
+                    ? "系统代理已开启，正在后台检测线路连通。"
+                    : "系统代理已开启，可以随时切换节点或检测连接。"
                 : "点击连接，卡皮巴拉为你打理接下来的连接。",
     };
 }

@@ -160,6 +160,42 @@ it("连接异常不显示成功状态，未测延迟和速度不伪造", () => {
     expect(document.body.textContent).not.toMatch(/\d+\s*(ms|Mbps)/);
     expect(nodeLocation("未命名节点")).toEqual({ flag: "", region: "其他" });
 });
+it("开启代理后立即显示已连接，后台检测结果到达后再更新", () => {
+    const { props, rerender } = setup({ connection_checking: true });
+    expect(screen.getByText("已连接 · 检测中")).toBeTruthy();
+    expect(screen.getByText("正在检测线路…")).toBeTruthy();
+    const check = screen.getByRole("button", { name: /正在检测/ });
+    expect((check as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "断开连接" })).toBeTruthy();
+
+    rerender(
+        <Home
+            {...props}
+            view={{ ...props.view, connection_checking: false }}
+        />,
+    );
+    expect(screen.getByText("已连接", { exact: true })).toBeTruthy();
+    expect(
+        (
+            screen.getByRole("button", {
+                name: /连接检测/,
+            }) as HTMLButtonElement
+        ).disabled,
+    ).toBe(false);
+
+    rerender(
+        <Home
+            {...props}
+            view={{
+                ...props.view,
+                connection_checking: false,
+                connection_error: "线路暂时无法访问检测站点，可切换线路或重试",
+            }}
+        />,
+    );
+    expect(screen.getByText("连接待检查")).toBeTruthy();
+    expect(screen.queryByText("已连接 · 检测中")).toBeNull();
+});
 it("更新订阅入口独立于流量刷新，空列表仍能更新且显示真实配置时间", () => {
     const { props, rerender, onAction } = setup({
         synced_at: 1_800_000_000,
@@ -232,7 +268,9 @@ it("配置刷新失败保留成功时间和测速错误，不显示连接恢复"
                     ...props.nodes.view,
                     subscription_synced_at: updated,
                     error: "订阅更新失败",
-                    delays: { "新加坡 01": { status: "超时（12 秒）", ms: null } },
+                    delays: {
+                        "新加坡 01": { status: "超时（12 秒）", ms: null },
+                    },
                 },
             }}
         />,

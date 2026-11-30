@@ -118,6 +118,27 @@ let demoUpdate: UpdateView = {
     manual_install: preview === "update-deb",
 };
 let demoDesktop = { autostart_enabled: false, background_available: true };
+// Mirrors the native flow: connected at once, the line probe finishes in the background.
+function previewConnect() {
+    if (demo.connection === "connected") return;
+    demo = {
+        ...demo,
+        connection: "connected",
+        connection_error: null,
+        connection_checking: true,
+    };
+    setTimeout(() => {
+        if (demo.connection === "connected")
+            demo = {
+                ...demo,
+                connection_checking: false,
+                connection_error:
+                    preview === "check-error"
+                        ? "线路暂时无法访问检测站点，可切换线路或重试"
+                        : null,
+            };
+    }, 2500);
+}
 export async function command<T = View>(
     name: string,
     args?: Record<string, unknown>,
@@ -244,9 +265,13 @@ export async function command<T = View>(
             );
             return structuredClone(demoNodes) as T;
         }
-        if (name === "connect") demo = { ...demo, connection: "connected" };
+        if (name === "connect") previewConnect();
         if (name === "disconnect")
-            demo = { ...demo, connection: "disconnected" };
+            demo = {
+                ...demo,
+                connection: "disconnected",
+                connection_checking: false,
+            };
         if (name === "select_route" || name === "select_and_connect") {
             await new Promise((resolve) => setTimeout(resolve, 180));
             if (args?.group === "GLOBAL")
@@ -262,7 +287,7 @@ export async function command<T = View>(
                 routes: routingPreviewRoutes(demoNodes.routes),
             };
             if (name === "select_and_connect") {
-                demo = { ...demo, connection: "connected" };
+                previewConnect();
                 return structuredClone({ view: demo, nodes }) as T;
             }
             return structuredClone(nodes) as T;

@@ -12,6 +12,7 @@ Status: implemented
 
 ## History audit
 
+- [连接即时显示与后台检测](./2026-12-01-capybara-instant-connect.md)部分取代本篇：开启代理后立即显示已连接，外网检测改在后台；套餐状态较新时，连接前跳过账号同步。组合命令、锁顺序、目标复核与失败回读仍按本篇执行。
 - [节点准备](../../implemented/feature/2026-10-26-capybara-ready-nodes.md)部分重叠，本篇接管“节点点击只预选、仅主按钮连接”的交互；其后台加载、测速、订阅和节点版本约束仍成立。
 - [分流模式](../../implemented/feature/2026-10-26-capybara-routing.md)部分重叠，模式本身不连接，GLOBAL 持久化和只作用于新连接的边界保留。
 - [桌面架构](../../implemented/architecture/2026-10-23-capybara-desktop.md)部分重叠，复用系统代理恢复、资格校验和 Runtime → Nodes 锁顺序。

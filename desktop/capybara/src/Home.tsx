@@ -117,10 +117,15 @@ export default function Home({
         search.current?.scrollIntoView({ block: "nearest" });
         search.current?.focus();
     };
+    const checking =
+        busy === "check_connection" ||
+        (connected && !!view.connection_checking);
     const connectionLabel = connected
         ? view.connection_error
             ? "连接待检查"
-            : "已连接"
+            : view.connection_checking
+              ? "已连接 · 检测中"
+              : "已连接"
         : busy === "connect" || busy === "select_and_connect"
           ? "正在连接"
           : "未连接";
@@ -223,7 +228,9 @@ export default function Home({
                                       : connected
                                         ? view.connection_error
                                             ? "请检测当前连接"
-                                            : "系统代理已开启"
+                                            : view.connection_checking
+                                              ? "正在检测线路…"
+                                              : "系统代理已开启"
                                         : "连接前自动检查套餐状态"}
                             </small>
                         </span>
@@ -265,24 +272,18 @@ export default function Home({
                         </button>
                         <button
                             className="home-shortcut glass-card"
-                            disabled={!connected || !!busy}
+                            disabled={!connected || !!busy || checking}
                             onClick={() => void onAction("check_connection")}
                         >
                             <span className="shortcut-icon">
                                 <RefreshCw
                                     size={25}
-                                    className={
-                                        busy === "check_connection"
-                                            ? "spin"
-                                            : ""
-                                    }
+                                    className={checking ? "spin" : ""}
                                 />
                             </span>
                             <span>
                                 <strong>
-                                    {busy === "check_connection"
-                                        ? "正在检测"
-                                        : "连接检测"}
+                                    {checking ? "正在检测" : "连接检测"}
                                 </strong>
                                 <small>检查当前网络连通</small>
                             </span>
