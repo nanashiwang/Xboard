@@ -34,6 +34,8 @@ Mac 正式包使用 [Developer ID 发布流程](../.github/workflows/capybara-de
 
 [第一阶段入口跨境丢包诊断](../progress-log.md#stage1-mobile-loss-20261130)对照本机内核测速、Wi-Fi 与隧道路径、入口主机状态及美国看板服务器视角。
 
+[同节点客户端对照](../progress-log.md#same-node-sr-compare-20261201)比较 Shadowrocket、绑定 Wi-Fi 的同版内核及被其他隧道接管的卡皮巴拉。
+
 首页「连接检测」使用当前内核的本地代理，请求 Google 的 HTTPS 204 检测地址；普通节点的检测结果保存在连接状态中。按钮复检和点选新节点各有独立处理。[原生命令](../desktop/capybara/src-tauri/src/main.rs) · [实机复检](../progress-log.md#desktop-check-1511-20261122)
 
 [桌面测速与订阅更新实测](../progress-log.md#desktop-latency-subscription-20261122)记录首页操作耗时及 TCP 与完整代理请求的测量差异。
