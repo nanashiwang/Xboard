@@ -548,8 +548,11 @@
     color: var(--home-muted);
     font-variant-numeric: tabular-nums;
 }
-.node-delay.measured {
+.node-delay [data-status="ok"] {
     color: #12835a;
+}
+.node-delay [data-status="slow"] {
+    color: #8b590b;
 }
 .node-test-button {
     display: flex;
@@ -619,8 +622,11 @@
     background: #15345a;
     color: #9acaff;
 }
-[data-theme="dark"] .node-delay.measured {
+[data-theme="dark"] .node-delay [data-status="ok"] {
     color: #71d8ae;
+}
+[data-theme="dark"] .node-delay [data-status="slow"] {
+    color: #f0c470;
 }
 [data-theme="dark"] .scenic-shell {
     --home-ink: #e7f1ff;

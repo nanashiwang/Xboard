@@ -45,6 +45,8 @@ export function latestNodes(current: NodeView, next: NodeView) {
 export function delayLabel(delay?: NodeView["delays"][string]) {
     if (!delay) return "未测速";
     if (delay.status === "pending") return "测速中";
+    if (delay.status === "slow" && delay.ms !== null)
+        return `响应慢 · ${delay.ms} ms`;
     return delay.status === "ok" && delay.ms !== null
         ? `${delay.ms} ms`
         : delay.status;

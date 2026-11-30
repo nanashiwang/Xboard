@@ -382,10 +382,10 @@ impl Delay {
             ms: None,
         }
     }
-    fn measured(result: Result<u64, String>) -> Self {
+    fn measured(result: Result<u64, String>, entry: bool) -> Self {
         match result {
             Ok(ms) => Self {
-                status: "ok".into(),
+                status: if !entry && ms > 5000 { "slow" } else { "ok" }.into(),
                 ms: Some(ms),
             },
             Err(status) => Self { status, ms: None },
@@ -468,7 +468,7 @@ async fn run_probes<F: std::future::Future<Output = (Vec<String>, Result<u64, St
         } else {
             &mut nodes.view.delays
         };
-        let delay = Delay::measured(result);
+        let delay = Delay::measured(result, entry);
         for name in names {
             delays.insert(name, delay.clone());
         }
@@ -629,6 +629,16 @@ mod tests {
         assert!(!dir.join("routing.json").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn only_successful_web_measurements_over_five_seconds_are_slow() {
+        assert_eq!(Delay::measured(Ok(5000), false).status, "ok");
+        let slow = Delay::measured(Ok(5001), false);
+        assert_eq!(slow.status, "slow");
+        assert_eq!(slow.ms, Some(5001));
+        assert_eq!(Delay::measured(Ok(5001), true).status, "ok");
+        assert_eq!(Delay::measured(Err("本次不可达".into()), false).ms, None);
+    }
+
     #[test]
     fn measurements_are_deduplicated_and_cleared_when_config_changes() {
         let mut nodes = Nodes::default();

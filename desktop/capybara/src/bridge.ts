@@ -232,8 +232,10 @@ export async function command<T = View>(
                     () => {
                         demoNodes.delays[n] =
                             i === 2
-                                ? { status: "超时", ms: null }
-                                : { status: "ok", ms: 35 + i * 22 };
+                                ? { status: "超时（12 秒）", ms: null }
+                                : i === 1
+                                  ? { status: "slow", ms: 6200 }
+                                  : { status: "ok", ms: 35 + i * 22 };
                         demoNodes.testing = i < names.length - 1;
                         demoNodes.revision++;
                     },

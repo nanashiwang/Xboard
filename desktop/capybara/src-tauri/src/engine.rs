@@ -680,39 +680,63 @@ impl Controller {
         Ok(())
     }
     pub async fn delay(&self, name: &str) -> Result<u64, String> {
-        self.delay_at(name, "https://www.gstatic.com/generate_204")
+        // A fixed fragment isolates the core's per-URL history from background health
+        // checks. HTTP does not send the fragment to the target.
+        self.delay_at(name, "https://www.gstatic.com/generate_204#capybara-home")
             .await
     }
     async fn delay_at(&self, name: &str, target: &str) -> Result<u64, String> {
-        let mut url = reqwest::Url::parse(&format!("http://127.0.0.1:{}", self.api))
+        const DEADLINE: Duration = Duration::from_secs(12);
+        let mut proxy = reqwest::Url::parse(&format!("http://127.0.0.1:{}", self.api))
             .map_err(|_| "测速地址无效")?;
+        proxy
+            .path_segments_mut()
+            .map_err(|_| "测速地址无效")?
+            .extend(["proxies", name]);
+        let mut url = proxy.clone();
         url.path_segments_mut()
             .map_err(|_| "测速地址无效")?
-            .extend(["proxies", name, "delay"]);
+            .push("delay");
         url.query_pairs_mut()
             .append_pair("url", target)
-            .append_pair("timeout", "5000")
+            .append_pair("timeout", &DEADLINE.as_millis().to_string())
             .append_pair("expected", "204");
         let response = account::http()?
             .get(url)
             .bearer_auth(&self.secret)
-            .timeout(Duration::from_secs(6))
+            .timeout(DEADLINE + Duration::from_secs(1))
             .send()
             .await
-            .map_err(|_| "测速超时")?;
-        if response.status() == reqwest::StatusCode::GATEWAY_TIMEOUT {
-            return Err("超时".into());
+            .map_err(|_| "本地检测无响应")?;
+        match response.status() {
+            reqwest::StatusCode::OK => {}
+            reqwest::StatusCode::GATEWAY_TIMEOUT => return Err("超时（12 秒）".into()),
+            reqwest::StatusCode::SERVICE_UNAVAILABLE => return Err("本次不可达".into()),
+            _ => return Err("本地检测失败".into()),
         }
-        let data: Value = response
-            .error_for_status()
-            .map_err(|_| "不可达")?
-            .json()
-            .await
-            .map_err(|_| "测速响应无效")?;
-        data["delay"]
+        let data: Value = response.json().await.map_err(|_| "测速响应无效")?;
+        let delay = data["delay"]
             .as_u64()
             .filter(|v| *v > 0)
-            .ok_or_else(|| "不可达".into())
+            .ok_or("测速响应无效")?;
+
+        // Mihomo also returns a positive delay for unexpected HTTP statuses. Only
+        // the per-URL history records whether the expected status was satisfied.
+        let state = self.call(reqwest::Method::GET, proxy.path(), None).await?;
+        let sample = &state["extra"][target];
+        if sample["alive"] == false {
+            return Err("检测目标未返回 204".into());
+        }
+        if sample["alive"] != true
+            || sample["history"]
+                .as_array()
+                .and_then(|items| items.last())
+                .and_then(|last| last["delay"].as_u64())
+                != Some(delay)
+        {
+            return Err("测速响应无效".into());
+        }
+        Ok(delay)
     }
     pub fn probe_client(&self) -> Result<reqwest::Client, String> {
         let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", self.port))
@@ -1729,25 +1753,48 @@ pub(crate) mod integration {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            super::tests::read_headers(&mut socket, &std::sync::atomic::AtomicBool::new(false))
+            for (wait, status) in [(6200, "204 No Content"), (0, "200 OK")] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let headers = super::tests::read_headers(
+                    &mut socket,
+                    &std::sync::atomic::AtomicBool::new(false),
+                )
                 .unwrap()
                 .expect("complete delay request headers");
-            std::thread::sleep(Duration::from_millis(40));
-            socket
-                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-                .unwrap();
+                assert!(headers.starts_with("HEAD /generate_204 HTTP/"));
+                std::thread::sleep(Duration::from_millis(wait));
+                write!(socket, "HTTP/1.1 {status}\r\nConnection: close\r\n\r\n").unwrap();
+            }
         });
-        let delay = controller
-            .delay_at("测试线路", &format!("http://{address}/generate_204"))
-            .await
-            .unwrap();
-        assert!(delay >= 30 && delay < 5000);
+        let target = format!("http://{address}/generate_204#capybara-home");
+        let delay = controller.delay_at("测试线路", &target).await.unwrap();
+        assert!((6000..=12000).contains(&delay));
+        assert_eq!(
+            controller.delay_at("测试线路", &target).await.unwrap_err(),
+            "检测目标未返回 204"
+        );
         server.join().unwrap();
-        assert!(controller
-            .delay_at("missing / %?", "http://127.0.0.1:1/")
-            .await
-            .is_err());
+        assert_eq!(
+            controller.delay_at("测试线路", &target).await.unwrap_err(),
+            "本次不可达"
+        );
+        assert_eq!(
+            controller
+                .delay_at("missing / %?", &target)
+                .await
+                .unwrap_err(),
+            "本地检测失败"
+        );
+        // An open listener accepts TCP into its backlog but never responds to HTTP.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent_url = format!("http://{}/generate_204", silent.local_addr().unwrap());
+        assert_eq!(
+            controller
+                .delay_at("测试线路", &silent_url)
+                .await
+                .unwrap_err(),
+            "超时（12 秒）"
+        );
         assert_eq!(
             controller.routes(RoutingMode::Rule).await.unwrap()[0].selected,
             "测试线路"

@@ -471,17 +471,14 @@ export default function Home({
                                 >
                                     <NodeSymbol name={name} />
                                     <span>{name}</span>
-                                    <small
-                                        className={
-                                            "node-delay " +
-                                            (nodes.view.delays[name]?.status ===
-                                            "ok"
-                                                ? "measured"
-                                                : "")
-                                        }
-                                    >
+                                    <small className="node-delay">
                                         {nodes.view.entries?.[name] && (
-                                            <span>
+                                            <span
+                                                data-status={
+                                                    nodes.view.entries[name]
+                                                        .status
+                                                }
+                                            >
                                                 入口{" "}
                                                 {delayLabel(
                                                     nodes.view.entries[name],
@@ -489,7 +486,12 @@ export default function Home({
                                             </span>
                                         )}
                                         {nodes.view.delays[name] ? (
-                                            <span>
+                                            <span
+                                                data-status={
+                                                    nodes.view.delays[name]
+                                                        .status
+                                                }
+                                            >
                                                 联网{" "}
                                                 {delayLabel(
                                                     nodes.view.delays[name],

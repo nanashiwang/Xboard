@@ -4,7 +4,9 @@
 
 ### Mac 首页节点测速超时（11 月 24 日）
 
-卡皮巴拉 0.1.25 首页要求所选节点在 5 秒内完成 HTTPS 检测。五条普通线路各测三轮，7/15 次通过；同一内核与目标另用 12 秒测，12/15 次通过。本机 Shadowrocket 当前使用 TCP 测速。Wi-Fi 直连共享入口也观察到响应超时，生产监控同期通过五条普通线路的出口 IP 和 UDP 检查。[本机与生产对照](./progress-log.md#desktop-node-timeouts-20261124)
+卡皮巴拉 0.1.25 首页要求所选节点在 5 秒内完成 HTTPS 检测。五条普通线路各测三轮，7/15 次通过；同一内核与目标另用 12 秒测，12/15 次通过。当时 Shadowrocket 使用 TCP 测速。Wi-Fi 直连共享入口也观察到响应超时，生产监控同期通过五条普通线路的出口 IP 和 UDP 检查。[本机与生产对照](./progress-log.md#desktop-node-timeouts-20261124)
+
+0.1.27 源码将首页联网检测延长到 12 秒。确认 HTTP 204 后，超过 5 秒的结果显示「响应慢」及实测毫秒数。达到期限显示「超时（12 秒）」，内核提前报告线路失败时显示「本次不可达」。入口 TCP 独立显示。正式包待 Mac 签名材料就绪。[复测与发布状态](./progress-log.md#desktop-probe-window-20261130)
 
 ### 英国家宽出口已上架 · [桌面 0.1.24](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.24)
 
