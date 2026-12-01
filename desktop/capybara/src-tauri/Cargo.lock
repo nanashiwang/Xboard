@@ -431,6 +431,7 @@ name = "capybara"
 version = "0.1.27"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "core-foundation 0.10.1",
  "futures-util",
  "hyper-util",

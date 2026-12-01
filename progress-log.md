@@ -1,3 +1,13 @@
+<a id="desktop-review-20261201"></a>
+
+## 2026-12-01 桌面 0.1.27 发布前审查
+
+复核 4470e23 的连接与节点选择路径。普通节点复用同一内核控制器，切换节点时仍在途的旧检测可能覆盖新节点状态。手动复检在完成时才更新检测序号，断开重连后也可能写回旧结果。现在线路选择或配置重载会作废旧线路的检测，手动与自动检测在发起时各自领取序号。套餐缓存也核对服务端到期时间，到期或时间格式异常时重新查询。[连接检测决定](./.agents/notes/implemented/feature/2026-12-01-capybara-instant-connect.md)
+
+本地 Rust 78 项通过，2 项按原设置忽略（钥匙串人工操作、在线家宽端点）。回归覆盖同控制器切换线路、重连、手动与自动检测交错以及套餐恰在缓存期内到期。前端 94 项、发布脚本 17 项、生产前端构建、Rust 格式和 Clippy 检查通过。隔离 SQLite 环境中的商店与 Stripe Checkout 回归 31 项、222 个断言通过。
+
+版本沿用尚未发布的 0.1.27。仓库缺少正式 Mac 构建所需的 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`，本机钥匙串也没有有效发行身份。当前公开版本为 [0.1.25](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.25)。本次未部署，也未实测生产客户端升级。
+
 <a id="capybara-instant-connect-20261201"></a>
 
 ## 2026-12-01 卡皮巴拉连接即时反馈
@@ -10,7 +20,7 @@
 
 原生更新了现有 4 项测试并补 2 项：过期 generation 或控制器已变化时结果被丢弃；`subscription_fresh` 的边界（60 秒、时钟回拨、同步错误、非 active、内核未就绪）。前端补 2 项：检测中→已连接、检测中→连接待检查。浏览器预览验证了明暗主题下「检测中」和按钮转圈。尚未在打包后应用实测点击到显示已连接的耗时。原生 77 项通过，前端 94 项通过，生产构建与 clippy、发布脚本检查通过。
 
-更新决策笔记 `.agents/notes/implemented/feature/2026-12-01-capybara-instant-connect.md`，接管[点击节点即连接](../.agents/notes/implemented/feature/2026-10-27-capybara-select-connect.md)的部分决定（连接前账号同步和检测完成才显示已连接），并在[节点准备](../.agents/notes/implemented/feature/2026-10-26-capybara-ready-nodes.md)加入互链说明。同步 `docs/FEATURE_MAP.md`、`README.md`、`desktop/capybara/README.md` 和 `desktop/capybara/RELEASE_NOTES.md`。发布状态见下条记录，待提交推送。
+更新决策笔记 `.agents/notes/implemented/feature/2026-12-01-capybara-instant-connect.md`，接管[点击节点即连接](./.agents/notes/implemented/feature/2026-10-27-capybara-select-connect.md)的部分决定（连接前账号同步和检测完成才显示已连接），并在[节点准备](./.agents/notes/implemented/feature/2026-10-26-capybara-ready-nodes.md)加入互链说明。同步 `docs/FEATURE_MAP.md`、`README.md`、`desktop/capybara/README.md` 和 `desktop/capybara/RELEASE_NOTES.md`。此功能已随 4470e23 推送，四目标构建通过。后续修复及发布状态见[发布前审查](#desktop-review-20261201)。
 
 <a id="same-node-sr-compare-20261201"></a>
 

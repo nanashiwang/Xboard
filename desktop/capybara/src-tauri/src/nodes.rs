@@ -51,6 +51,7 @@ pub struct Nodes {
     pub routing: RoutingState,
     pub view: NodeView,
     generation: u64,
+    pub route_revision: u64,
     source: Option<String>,
     subscription_settings_error: Option<String>,
     dir: std::path::PathBuf,
@@ -141,6 +142,8 @@ impl Nodes {
             None => None,
         };
         if let (Some(content), Some(binary)) = (self.source.as_ref(), self.binary.as_ref()) {
+            // A reload may briefly change the active path even when it rolls back.
+            self.route_revision += 1;
             if let Some(engine) = self.engine.as_mut() {
                 let selection = if settings.mode != self.routing.settings.mode {
                     Some(engine.selection_for_mode(&mut settings, rule_group).await?)
@@ -198,6 +201,8 @@ impl Nodes {
             .engine
             .as_ref()
             .ok_or_else(|| Fault::local("节点正在准备，请稍候"))?;
+        // Even a lost controller response can mean the selection took effect.
+        self.route_revision += 1;
         if let Err(error) = engine.select(&group, &name).await {
             // A lost local response is ambiguous; reconcile before reporting the error.
             if let Ok(routes) = engine.routes().await {

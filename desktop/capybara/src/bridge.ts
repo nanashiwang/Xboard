@@ -119,6 +119,11 @@ let demoUpdate: UpdateView = {
 };
 let demoDesktop = { autostart_enabled: false, background_available: true };
 // Mirrors the native flow: connected at once, the line probe finishes in the background.
+let previewCheckTimer: ReturnType<typeof setTimeout> | undefined;
+function resetPreviewCheck() {
+    clearTimeout(previewCheckTimer);
+    demo = { ...demo, connection_checking: false, connection_error: null };
+}
 function previewConnect() {
     if (demo.connection === "connected") return;
     demo = {
@@ -127,7 +132,7 @@ function previewConnect() {
         connection_error: null,
         connection_checking: true,
     };
-    setTimeout(() => {
+    previewCheckTimer = setTimeout(() => {
         if (demo.connection === "connected")
             demo = {
                 ...demo,
@@ -198,7 +203,10 @@ export async function command<T = View>(
             const ready =
                 demo.logged_in && demo.subscription?.status === "active";
             const result = routingPreview(name, args, ready, demoNodes.routes);
-            if (name === "save_routing") demoNodes.revision++;
+            if (name === "save_routing") {
+                resetPreviewCheck();
+                demoNodes.revision++;
+            }
             return result as T;
         }
         if (name === "set_subscription_interval") {
@@ -221,6 +229,7 @@ export async function command<T = View>(
                 demoNodes.error = "订阅更新失败，请稍后重试";
                 throw { message: demoNodes.error };
             }
+            resetPreviewCheck();
             demoNodes.error = null;
             demoNodes.subscription_synced_at = Math.floor(Date.now() / 1000);
             demoNodes.delays = {};
@@ -266,14 +275,13 @@ export async function command<T = View>(
             return structuredClone(demoNodes) as T;
         }
         if (name === "connect") previewConnect();
-        if (name === "disconnect")
-            demo = {
-                ...demo,
-                connection: "disconnected",
-                connection_checking: false,
-            };
+        if (name === "disconnect") {
+            resetPreviewCheck();
+            demo = { ...demo, connection: "disconnected" };
+        }
         if (name === "select_route" || name === "select_and_connect") {
             await new Promise((resolve) => setTimeout(resolve, 180));
+            resetPreviewCheck();
             if (args?.group === "GLOBAL")
                 selectPreviewGlobal(String(args?.name));
             demoNodes.routes = demoNodes.routes.map((r) =>
@@ -305,6 +313,7 @@ export async function command<T = View>(
         if (name === "cancel_browser_login")
             demo = { ...demo, browser_login: null };
         if (name === "logout") {
+            resetPreviewCheck();
             demo = { ...emptyView };
             demoNodes = {
                 ...demoNodes,

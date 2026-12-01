@@ -8,6 +8,7 @@ edition = "2021"
 [build-dependencies]
 tauri-build = { version = "=2.7.3", features = [] }
 [dependencies]
+chrono = { version = "0.4", default-features = false }
 tauri = { version = "=2.12.4", features = ["tray-icon"] }
 tauri-plugin-autostart = "=2.7.0"
 tauri-plugin-single-instance = "=2.4.0"

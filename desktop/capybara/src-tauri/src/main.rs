@@ -130,6 +130,33 @@ where
     Ok(true)
 }
 
+#[derive(Default)]
+struct ConnectionChecks {
+    generation: u64,
+    route: Option<u64>,
+}
+impl ConnectionChecks {
+    fn begin(&mut self, view: &mut View, route: Option<u64>) -> u64 {
+        self.generation += 1;
+        self.route = route;
+        view.connection_checking = true;
+        self.generation
+    }
+
+    fn reset(&mut self, view: &mut View) {
+        self.generation += 1;
+        self.route = None;
+        view.connection_checking = false;
+        view.connection_error = None;
+    }
+
+    fn reconcile_route(&mut self, view: &mut View, revision: u64) {
+        if self.route.is_some_and(|route| route != revision) {
+            self.reset(view);
+        }
+    }
+}
+
 struct PendingCheck {
     control: engine::Controller,
     generation: u64,
@@ -157,10 +184,7 @@ fn finish_check(
 fn spawn_connection_check(state: Arc<Mutex<Runtime>>, pending: PendingCheck) {
     tauri::async_runtime::spawn(async move {
         let result = pending.control.check().await;
-        let mut rt = state.lock().await;
-        let same = rt.active_controller().await.as_ref() == Some(&pending.control);
-        let current = rt.check_generation;
-        finish_check(&mut rt.view, current, pending.generation, same, result);
+        state.lock().await.complete_check(pending, result).await;
     });
 }
 
@@ -172,10 +196,17 @@ fn subscription_fresh(view: &View, nodes_ready: bool, now: u64) -> bool {
         && view
             .synced_at
             .is_some_and(|synced| now >= synced && now - synced <= 60)
-        && view
-            .subscription
-            .as_ref()
-            .is_some_and(|s| s["status"] == "active")
+        && view.subscription.as_ref().is_some_and(|s| {
+            s["status"] == "active"
+                && match s.get("expires_at") {
+                    Some(Value::Null) => true, // A perpetual subscription.
+                    Some(Value::String(expires)) => chrono::DateTime::parse_from_rfc3339(expires)
+                        .ok()
+                        .and_then(|date| u64::try_from(date.timestamp()).ok())
+                        .is_some_and(|expiry| expiry > now),
+                    _ => false,
+                }
+        })
 }
 
 struct Runtime {
@@ -192,7 +223,7 @@ struct Runtime {
     view: View,
     app: tauri::AppHandle,
     installing: Arc<std::sync::atomic::AtomicBool>,
-    check_generation: u64,
+    checks: ConnectionChecks,
 }
 impl Runtime {
     async fn connect_to(
@@ -241,24 +272,17 @@ impl Runtime {
                 .ok_or_else(|| Fault::local("节点尚未准备好，请稍后重试"))?,
         )
         .clone();
-        let dir = self.dir.clone();
-        let port = control.port;
-        let activated = activate_connection(&mut self.view, move || {
-            // Keep the selected route stable until proxy activation finishes, then release
-            // the node lock before the external connectivity check.
-            let result = proxy::enable(&dir, port);
-            drop(nodes);
-            result
-        })?;
-        let pending = activated.then(|| {
-            self.check_generation += 1;
-            PendingCheck {
-                control,
-                generation: self.check_generation,
-            }
+        self.checks
+            .reconcile_route(&mut self.view, nodes.route_revision);
+        let activated =
+            activate_connection(&mut self.view, || proxy::enable(&self.dir, control.port))?;
+        let pending = activated.then(|| PendingCheck {
+            control,
+            generation: self
+                .checks
+                .begin(&mut self.view, Some(nodes.route_revision)),
         });
-        let view = shared.lock().await.view.clone();
-        Ok((view, pending))
+        Ok((nodes.view.clone(), pending))
     }
 
     async fn sync(&mut self) -> Result<(), Fault> {
@@ -461,8 +485,7 @@ impl Runtime {
         self.view.proxy_relay = None;
         self.view.proxy_address = None;
         self.proxy_expires = 0;
-        self.check_generation += 1;
-        self.view.connection_checking = false;
+        self.checks.reset(&mut self.view);
         let result = proxy::recover(&self.dir);
         self.view.connection = "disconnected".into();
         self.view.connection_error = result.as_ref().err().cloned();
@@ -474,14 +497,31 @@ impl Runtime {
         // Expired/revoked accounts cannot keep using a live core even if proxy restoration fails.
         recovery.and(stopped)
     }
-    async fn active_controller(&self) -> Option<engine::Controller> {
+    async fn active_controller(&mut self) -> Option<(engine::Controller, Option<u64>)> {
         if self.view.connection != "connected" {
             return None;
         }
         if let Some(engine) = &self.proxy_engine {
-            return Some((**engine).clone());
+            return Some(((**engine).clone(), None));
         }
-        self.nodes.lock().await.engine.as_deref().cloned()
+        let nodes = self.nodes.lock().await;
+        self.checks
+            .reconcile_route(&mut self.view, nodes.route_revision);
+        Some((nodes.engine.as_deref()?.clone(), Some(nodes.route_revision)))
+    }
+
+    async fn complete_check(&mut self, pending: PendingCheck, result: Result<(), String>) {
+        let same = self
+            .active_controller()
+            .await
+            .is_some_and(|(control, _)| control == pending.control);
+        finish_check(
+            &mut self.view,
+            self.checks.generation,
+            pending.generation,
+            same,
+            result,
+        );
     }
 
     async fn check_process(&mut self) {
@@ -496,6 +536,8 @@ impl Runtime {
         }
         let mut nodes = self.nodes.lock().await;
         nodes.check_process();
+        self.checks
+            .reconcile_route(&mut self.view, nodes.route_revision);
         if nodes.engine.is_none() && self.view.connection == "connected" {
             drop(nodes);
             let _ = self.disconnect();
@@ -774,27 +816,28 @@ async fn disconnect(state: State<'_, AppState>) -> Result<View, Fault> {
 }
 #[tauri::command]
 async fn check_connection(state: State<'_, AppState>) -> Result<View, Fault> {
-    let (control, expected) = {
-        let rt = state.0.lock().await;
+    let (pending, expected) = {
+        let mut guard = state.0.lock().await;
+        let rt = &mut *guard;
+        let (control, route) = rt
+            .active_controller()
+            .await
+            .ok_or_else(|| Fault::local("请先连接"))?;
+        let generation = rt.checks.begin(&mut rt.view, route);
         (
-            rt.active_controller()
-                .await
-                .ok_or_else(|| Fault::local("请先连接"))?,
+            PendingCheck {
+                control,
+                generation,
+            },
             rt.view.proxy_address.clone(),
         )
     };
-    let error = match expected {
-        Some(address) => residential::check_exit(&control, &address).await,
-        None => control.check().await,
-    }
-    .err();
+    let result = match expected {
+        Some(address) => residential::check_exit(&pending.control, &address).await,
+        None => pending.control.check().await,
+    };
     let mut rt = state.0.lock().await;
-    if rt.active_controller().await.as_ref() == Some(&control) {
-        // The manual result supersedes any background probe still in flight.
-        rt.check_generation += 1;
-        rt.view.connection_error = error;
-        rt.view.connection_checking = false;
-    }
+    rt.complete_check(pending, result).await;
     Ok(rt.view.clone())
 }
 #[tauri::command]
@@ -921,7 +964,7 @@ fn main() {
                 view,
                 installing,
                 app: app.handle().clone(),
-                check_generation: 0,
+                checks: ConnectionChecks::default(),
             }));
             app.manage(AppState(state.clone(), nodes));
             tauri::async_runtime::spawn(async move {
@@ -1125,10 +1168,55 @@ mod connection_tests {
     }
 
     #[test]
+    fn route_switch_and_reconnect_discard_checks_on_a_reused_controller() {
+        let mut view = View {
+            connection: "connected".into(),
+            ..View::default()
+        };
+        let mut checks = ConnectionChecks::default();
+        let background = checks.begin(&mut view, Some(1));
+        checks.reconcile_route(&mut view, 2);
+        finish_check(
+            &mut view,
+            checks.generation,
+            background,
+            true,
+            Err("旧线路".into()),
+        );
+        assert!(!view.connection_checking && view.connection_error.is_none());
+
+        let manual = checks.begin(&mut view, Some(2));
+        checks.reset(&mut view); // disconnect
+        let reconnect = checks.begin(&mut view, Some(2));
+        finish_check(
+            &mut view,
+            checks.generation,
+            manual,
+            true,
+            Err("旧连接".into()),
+        );
+        assert!(view.connection_checking && view.connection_error.is_none());
+
+        let latest = checks.begin(&mut view, Some(2));
+        finish_check(&mut view, checks.generation, reconnect, true, Ok(()));
+        assert!(view.connection_checking);
+        finish_check(
+            &mut view,
+            checks.generation,
+            latest,
+            true,
+            Err("当前线路".into()),
+        );
+        assert_eq!(view.connection_error.as_deref(), Some("当前线路"));
+        checks.reconcile_route(&mut view, 3);
+        assert!(view.connection_error.is_none() && !view.connection_checking);
+    }
+
+    #[test]
     fn recent_active_subscription_skips_the_blocking_sync() {
         let fresh = || View {
             synced_at: Some(1_000),
-            subscription: Some(serde_json::json!({"status": "active"})),
+            subscription: Some(serde_json::json!({"status": "active", "expires_at": null})),
             ..View::default()
         };
         assert!(subscription_fresh(&fresh(), true, 1_000));
@@ -1145,6 +1233,15 @@ mod connection_tests {
         let mut view = fresh();
         view.subscription = Some(serde_json::json!({"status": "traffic_exhausted"}));
         assert!(!subscription_fresh(&view, true, 1_010));
+        let mut view = fresh();
+        for (expires, reusable) in [
+            ("1970-01-01T00:16:50Z", false),
+            ("1970-01-01T00:16:51Z", true),
+            ("invalid", false),
+        ] {
+            view.subscription = Some(serde_json::json!({"status":"active","expires_at":expires}));
+            assert_eq!(subscription_fresh(&view, true, 1_010), reusable);
+        }
         let mut view = fresh();
         view.synced_at = None;
         assert!(!subscription_fresh(&view, true, 1_010));

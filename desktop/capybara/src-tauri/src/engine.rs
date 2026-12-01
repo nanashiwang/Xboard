@@ -2011,7 +2011,9 @@ pub(crate) mod integration {
             settings: settings.clone(),
         });
         nodes.prepare(&core.1, PathBuf::new(), raw).await.unwrap();
+        let original_revision = nodes.route_revision;
         nodes.select_route("B".into(), "two".into()).await.unwrap();
+        assert!(nodes.route_revision > original_revision);
         for mode in [
             RoutingMode::Global,
             RoutingMode::Rule,
@@ -2020,7 +2022,9 @@ pub(crate) mod integration {
         ] {
             let mut next = nodes.routing.settings.clone();
             next.mode = mode;
+            let before = nodes.route_revision;
             nodes.apply_routing_settings(next, Some("B")).await.unwrap();
+            assert!(nodes.route_revision > before);
             let data = controller
                 .call(reqwest::Method::GET, "/proxies", None)
                 .await
