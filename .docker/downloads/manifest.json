@@ -2,9 +2,81 @@
   {
     "name": "capybara-entrypoints.json",
     "size": 718,
-    "sha256": "c0fbaf3486a20527025d5c61a5ef8875e7513c0907a2b5ec33c516e845eecc32",
-    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.27/capybara-entrypoints.json",
+    "sha256": "078310086fe28cc29eb0f95a0ea365585910fe5cd07d4a60bd82c0ec92cd2f3e",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/capybara-entrypoints.json",
     "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_aarch64-apple-darwin.app.tar.gz",
+    "size": 41340016,
+    "sha256": "cabdcc4d069714f2c384f6c134ee81abcb861ffdc1138520815493f3f6479b99",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_aarch64-apple-darwin.app.tar.gz",
+    "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_aarch64-apple-darwin.app.tar.gz.sig",
+    "size": 408,
+    "sha256": "6d573c3a7bce32847b89975b9187dfd1671747aa976ce688f0d1d7527d3def95",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_aarch64-apple-darwin.app.tar.gz.sig",
+    "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_aarch64-apple-darwin.dmg",
+    "size": 43447515,
+    "sha256": "f5fe5501c813a6e76b1db93eeb1ca385c7ec38e9e6ddb501f2188551735718e4",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_aarch64-apple-darwin.dmg"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-apple-darwin.app.tar.gz",
+    "size": 43523803,
+    "sha256": "4e334bf994b8626a714b31617b7f3e6ac98d3a8dfa1d6cb1f893a4161b8964d2",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-apple-darwin.app.tar.gz",
+    "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-apple-darwin.app.tar.gz.sig",
+    "size": 408,
+    "sha256": "a9db3fee6555eb6d7b33e23a89924eae3cdfdfad56ee61fa4a7ab1ae664abe8e",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-apple-darwin.app.tar.gz.sig",
+    "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-apple-darwin.dmg",
+    "size": 45769771,
+    "sha256": "d79bd55b1d00442e4972ca2f829a906a4c8b3a8613a5a22d13605b7705efe061",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-apple-darwin.dmg"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-pc-windows-msvc.exe",
+    "size": 28820952,
+    "sha256": "a5371a560fa242914a9060e0beb128f320cb3939f43b53b7588dbde69b2c7e6e",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-pc-windows-msvc.exe"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-pc-windows-msvc.exe.sig",
+    "size": 420,
+    "sha256": "1e57c1ea55fd3152ddcbef0422d634921f3d4ef35bba0743b1eaf1caca9f01ab",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-pc-windows-msvc.exe.sig",
+    "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-unknown-linux-gnu.AppImage",
+    "size": 117307896,
+    "sha256": "02922ef0c45f2b66ce22ebbd506a8e21216e27052efbf83ed31bb701bd416802",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-unknown-linux-gnu.AppImage"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-unknown-linux-gnu.AppImage.sig",
+    "size": 420,
+    "sha256": "e936238e00b3b0cf85dd83c0236e8c2b70729b207efc963c0b6a23c0e777b4a8",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-unknown-linux-gnu.AppImage.sig",
+    "kind": "update"
+  },
+  {
+    "name": "Capybara_0.1.28_x86_64-unknown-linux-gnu.deb",
+    "size": 42858118,
+    "sha256": "9b6cc500bef4ebed1eb8693231ddf53060c4ab8ce122ca88e93bc1794e1e165e",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/Capybara_0.1.28_x86_64-unknown-linux-gnu.deb"
   },
   {
     "name": "Capybara_0.1.27_aarch64-apple-darwin.app.tar.gz",
@@ -1340,23 +1412,23 @@
   },
   {
     "name": "capybara-current.json",
-    "size": 8065,
-    "sha256": "d3ca6b8fb822c2a1dd5c8a31828789c536860ee15b23e0c38b8154937bfbb49f",
-    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.27/capybara-current.json",
+    "size": 8474,
+    "sha256": "c8e52add527604be200147a35d1ed920c5f586eaa45b3d7393205b6b93cb4dc4",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/capybara-current.json",
     "kind": "update"
   },
   {
     "name": "capybara-latest.json",
-    "size": 8045,
-    "sha256": "e2b65a6105d20f3299215930400e389f730c548e3858b591e804edd279be8f74",
-    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.27/capybara-latest.json",
+    "size": 8454,
+    "sha256": "1f2b54762e6f5369005fa32e719b1d8caed998e017d0c6caee55234e174e0717",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/capybara-latest.json",
     "kind": "update"
   },
   {
     "name": "capybara-hub.json",
-    "size": 8073,
-    "sha256": "55223476f0efa64951bdcee4bafa10f235465081b3403e8a0c2c74e75d66af00",
-    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.27/capybara-hub.json",
+    "size": 8482,
+    "sha256": "73876f3a6682a435a2ef67c89bb3f58de6fdec3db97f3343da0794dcafbdabbe",
+    "url": "https://github.com/nanashiwang/Xboard/releases/download/capybara-v0.1.28/capybara-hub.json",
     "kind": "update"
   }
 ]

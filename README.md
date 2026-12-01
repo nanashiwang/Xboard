@@ -1,6 +1,6 @@
 ### 卡皮巴拉桌面 0.1.28 · 本机 TUN
 
-首页当前线路下可选「系统代理」或「本机 TUN」。游戏和命令行可随普通套餐的线路分流，UDP 需要节点支持。接管方式与规则、全局、直连可独立选择。[使用和权限说明](./desktop/capybara/README.md) · [验收与发行状态](./progress-log.md#local-tun-20261201)
+首页当前线路下可选「系统代理」或「本机 TUN」。游戏和命令行可随普通套餐的线路分流，UDP 需要节点支持。接管方式与规则、全局、直连可独立选择。四目标已完成 TUN 收发与签名发布。[下载 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28) · [使用和权限说明](./desktop/capybara/README.md) · [验收与发行状态](./progress-log.md#local-tun-20261201)
 
 ### 卡皮巴拉与 Shadowrocket 同节点对照（12 月 1 日）
 
