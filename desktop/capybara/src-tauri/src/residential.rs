@@ -84,7 +84,7 @@ pub async fn check_exit(control: &crate::engine::Controller, expected: &str) -> 
             };
             if let Some(address) = value.and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
                 if address.to_string() == expected {
-                    return control.check().await;
+                    return control.check_path(false).await;
                 }
                 return Err("检测到的公网出口与已购家宽 IP 不一致".into());
             }

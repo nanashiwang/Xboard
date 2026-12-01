@@ -6,6 +6,8 @@ import {
     Compass,
     Globe2,
     LoaderCircle,
+    Monitor,
+    Network,
     Power,
     RefreshCw,
     Search,
@@ -100,6 +102,14 @@ export default function Home({
         nodes.error || (routes.length > 0 ? nodes.view.error : "");
     const selected = route?.selected;
     const residential = view.proxy_id ? `家宽代理 PX-${view.proxy_id}` : "";
+    const capture = residential ? "system" : view.capture_mode || "system";
+    const captureHint = residential
+        ? "家宽代理使用系统代理"
+        : connected
+          ? "断开后可切换方式"
+          : capture === "tun"
+            ? "接管本机游戏、命令行等流量"
+            : "用于遵循系统代理的应用";
     const percent = quotaPercent(view.subscription);
     const choices = (route?.choices || []).filter(
         (name) =>
@@ -161,7 +171,7 @@ export default function Home({
                                           : selected || "轻松连接")
                                     : "世界很大，\n一起出发。"}
                             </h2>
-                            <p>慢下来，也能和世界靠得很近。</p>
+
                             <div className="journey-power-wrap">
                                 <button
                                     className={
@@ -201,41 +211,96 @@ export default function Home({
                             </div>
                         </div>
                     </section>
-                    <button
-                        className="current-node glass-card"
-                        onClick={showNodes}
-                        disabled={direct}
-                        aria-label="查看首页节点列表"
+                    <section
+                        className="capture-card glass-card"
+                        aria-label="线路与接管方式"
                     >
-                        <NodeSymbol name={selected || ""} />
-                        <span className="current-node-copy">
-                            <strong>
-                                {residential ||
-                                    (direct
-                                        ? "直连模式"
-                                        : selected ||
-                                          (connected
-                                              ? "按规则自动分流"
-                                              : "登录后自动同步节点"))}
-                            </strong>
-                            <small>
-                                <Wifi size={14} />
-                                {residential
-                                    ? view.connection_error ||
-                                      `${view.proxy_relay || "第一阶段"} → ${view.proxy_address}`
-                                    : direct
-                                      ? "流量不经过代理节点"
-                                      : connected
-                                        ? view.connection_error
-                                            ? "请检测当前连接"
-                                            : view.connection_checking
-                                              ? "正在检测线路…"
-                                              : "系统代理已开启"
-                                        : "连接前自动检查套餐状态"}
-                            </small>
-                        </span>
-                        <ChevronRight size={20} />
-                    </button>
+                        <button
+                            className="current-node"
+                            onClick={showNodes}
+                            disabled={direct}
+                            aria-label="查看首页节点列表"
+                        >
+                            <NodeSymbol name={selected || ""} />
+                            <span className="current-node-copy">
+                                <strong>
+                                    {residential ||
+                                        (direct
+                                            ? "直连模式"
+                                            : selected ||
+                                              (connected
+                                                  ? "按规则自动分流"
+                                                  : "登录后自动同步节点"))}
+                                </strong>
+                                <small>
+                                    <Wifi size={14} />
+                                    {residential
+                                        ? view.connection_error ||
+                                          `${view.proxy_relay || "第一阶段"} → ${view.proxy_address}`
+                                        : direct
+                                          ? "流量不经过代理节点"
+                                          : connected
+                                            ? view.connection_error
+                                                ? "请检测当前连接"
+                                                : view.connection_checking
+                                                  ? "正在检测线路…"
+                                                  : capture === "tun"
+                                                    ? "本机 TUN 已开启"
+                                                    : "系统代理已开启"
+                                            : "连接前自动检查套餐状态"}
+                                </small>
+                            </span>
+                            <ChevronRight size={20} />
+                        </button>
+                        <div className="capture-row">
+                            <div className="capture-label">
+                                <strong>接管方式</strong>
+                                <small id="capture-hint">{captureHint}</small>
+                            </div>
+                            <div
+                                className="capture-options"
+                                role="group"
+                                aria-label="接管方式"
+                                aria-describedby="capture-hint"
+                            >
+                                {(
+                                    [
+                                        {
+                                            id: "system",
+                                            label: "系统代理",
+                                            Icon: Monitor,
+                                        },
+                                        {
+                                            id: "tun",
+                                            label: "本机 TUN",
+                                            Icon: Network,
+                                        },
+                                    ] as const
+                                ).map(({ id, label, Icon }) => (
+                                    <button
+                                        key={id}
+                                        aria-pressed={id === capture}
+                                        disabled={
+                                            connected ||
+                                            !!busy ||
+                                            !!nodes.pending ||
+                                            subscriptionBusy ||
+                                            !!routing?.busy
+                                        }
+                                        onClick={() =>
+                                            id !== capture &&
+                                            void onAction("set_capture_mode", {
+                                                mode: id,
+                                            })
+                                        }
+                                    >
+                                        <Icon size={15} aria-hidden="true" />
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </section>
                     {routing && (
                         <Routing
                             routing={routing}

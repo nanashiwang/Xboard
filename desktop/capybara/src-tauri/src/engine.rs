@@ -13,6 +13,7 @@ use std::{
 #[derive(Serialize, Deserialize)]
 struct Launch {
     dir: PathBuf,
+    tun: bool,
     binary: PathBuf,
     port: u16,
     api: u16,
@@ -25,6 +26,7 @@ pub struct Route {
     pub choices: Vec<String>,
 }
 pub struct Engine {
+    pub tun: bool,
     worker: Child,
     input: ChildStdin,
     control: Controller,
@@ -199,6 +201,16 @@ fn sanitize_routing(
     secret: &str,
     settings: &RoutingSettings,
 ) -> Result<String, String> {
+    runtime_config(content, port, api, secret, settings, false)
+}
+fn runtime_config(
+    content: &str,
+    port: u16,
+    api: u16,
+    secret: &str,
+    settings: &RoutingSettings,
+    tun: bool,
+) -> Result<String, String> {
     settings.validate(Some(&routing_targets(content)?))?;
     let source: serde_yaml::Mapping =
         serde_yaml::from_str(content).map_err(|_| "订阅配置格式无效")?;
@@ -295,6 +307,36 @@ fn sanitize_routing(
         dns.entry(serde_yaml::Value::String("direct-nameserver".into()))
             .or_insert_with(|| serde_yaml::to_value(["system"]).unwrap());
     }
+    if tun {
+        let mut device = json!({
+            "enable": true, "stack": "gvisor", "mtu": 1500,
+            "device": "Capybara", "auto-route": true, "auto-detect-interface": true,
+            "dns-hijack": ["any:53", "tcp://any:53"]
+        });
+        if cfg!(target_os = "linux") {
+            device["iproute2-table-index"] = json!(33028);
+            device["iproute2-rule-index"] = json!(12280);
+            device["include-interface"] = json!(["lo"]);
+        }
+        if cfg!(target_os = "macos") {
+            // The authorization helper supplies the configured utun socket on fd 3.
+            device["device"] = json!("");
+            device["file-descriptor"] = json!(3);
+            device["recvmsgx"] = json!(false);
+            device["auto-route"] = json!(false);
+        }
+        output.insert("tun".into(), serde_yaml::to_value(device).unwrap());
+        output.insert("ipv6".into(), true.into());
+        let dns = output
+            .entry("dns".into())
+            .or_insert_with(|| serde_yaml::Mapping::new().into())
+            .as_mapping_mut()
+            .ok_or("订阅 DNS 配置无效")?;
+        dns.insert("enable".into(), true.into());
+        dns.insert("fake-ip-range".into(), "198.18.0.1/16".into());
+        dns.entry("nameserver".into())
+            .or_insert_with(|| serde_yaml::to_value(["https://1.1.1.1/dns-query"]).unwrap());
+    }
     // User overrides remain first in rule mode. Private IP rules must resolve domains:
     // no-resolve would miss an intranet name resolved only by a later GEOIP rule.
     let existing = output
@@ -326,12 +368,24 @@ impl Engine {
         content: &str,
         settings: &RoutingSettings,
     ) -> Result<Self, String> {
+        Self::start_selected(dir, binary, content, settings, false, &[]).await
+    }
+    pub async fn start_selected(
+        dir: &Path,
+        binary: PathBuf,
+        content: &str,
+        settings: &RoutingSettings,
+        tun: bool,
+        selection: &[Route],
+    ) -> Result<Self, String> {
         let port = port()?;
         let api = port_fn(port)?;
         let secret = uuid::Uuid::new_v4().to_string();
-        let config = sanitize_routing(content, port, api, &secret, settings)?;
+        let config = runtime_config(content, port, api, &secret, settings, tun)?;
+        let config = selected_config(&config, selection)?;
         private_write(&dir.join("runtime.yaml"), config.as_bytes())?;
         let launch = Launch {
+            tun,
             dir: dir.into(),
             binary,
             port,
@@ -370,6 +424,7 @@ impl Engine {
         match result {
             Ok(value) if value["ready"] == true => {
                 let mut engine = Self {
+                    tun,
                     worker,
                     input,
                     control: Controller { port, api, secret },
@@ -423,19 +478,27 @@ impl Engine {
         selection: Option<&[Route]>,
     ) -> Result<(), String> {
         // Compose and validate before touching the running core. Roll back even on an ambiguous timeout.
-        let config = sanitize_routing(content, self.port, self.api, &self.secret, settings)?;
+        let config = runtime_config(
+            content,
+            self.port,
+            self.api,
+            &self.secret,
+            settings,
+            self.tun,
+        )?;
         let selected = self.control.all_routes().await?;
         if let Err(error) = self
             .control
             .apply_config(&config, content, settings, selection.unwrap_or(&selected))
             .await
         {
-            let old = sanitize_routing(
+            let old = runtime_config(
                 &self.content,
                 self.port,
                 self.api,
                 &self.secret,
                 &self.settings,
+                self.tun,
             )?;
             if self
                 .control
@@ -578,6 +641,11 @@ impl Controller {
             Some(json!({"payload": config})),
         )
         .await?;
+        let expected_tun = serde_yaml::from_str::<serde_yaml::Value>(&config)
+            .map_err(|_| "本地配置无效")?["tun"]["enable"]
+            .as_bool()
+            == Some(true);
+        self.verify_tun(expected_tun).await?;
         let available = self.all_routes().await?;
         for route in selected {
             if route.group != "GLOBAL"
@@ -602,6 +670,13 @@ impl Controller {
             }
         }
         self.confirm_routing(content, settings).await
+    }
+    async fn verify_tun(&self, enabled: bool) -> Result<(), String> {
+        let current = self.call(reqwest::Method::GET, "/configs", None).await?;
+        if current["tun"]["enable"].as_bool() != Some(enabled) {
+            return Err(crate::tun::permission_hint().into());
+        }
+        Ok(())
     }
     async fn confirm_routing(
         &self,
@@ -639,7 +714,7 @@ impl Controller {
         }
         Ok(())
     }
-    async fn all_routes(&self) -> Result<Vec<Route>, String> {
+    pub async fn all_routes(&self) -> Result<Vec<Route>, String> {
         let data = self.call(reqwest::Method::GET, "/proxies", None).await?;
         selector_routes(&data)
     }
@@ -749,10 +824,16 @@ impl Controller {
             .build()
             .map_err(|_| "无法初始化连接检测".into())
     }
-    pub async fn check(&self) -> Result<(), String> {
-        let response = self
-            .probe_client()?
+    pub async fn check_path(&self, tun: bool) -> Result<(), String> {
+        let client = if tun {
+            self.verify_tun(true).await?;
+            account::http()?
+        } else {
+            self.probe_client()?
+        };
+        let response = client
             .get("https://www.gstatic.com/generate_204")
+            .timeout(Duration::from_secs(12))
             .send()
             .await
             .map_err(|_| "线路暂时无法访问检测站点，可切换线路或重试")?;
@@ -902,7 +983,21 @@ pub fn worker_main() -> i32 {
             return 1;
         }
     };
-    let mut core = match cmd(&launch.binary)
+    #[cfg(target_os = "macos")]
+    let mut command = if launch.tun {
+        let mut wrapper = cmd("/usr/bin/ruby");
+        wrapper
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .args(["--disable-gems", "-e", include_str!("tun-macos.rb"), "--"])
+            .arg(&launch.binary);
+        wrapper
+    } else {
+        cmd(&launch.binary)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = cmd(&launch.binary);
+    let mut core = match command
         .arg("-d")
         .arg(&launch.dir)
         .arg("-f")
@@ -932,20 +1027,49 @@ pub fn worker_main() -> i32 {
         api: launch.api,
         secret: launch.secret.clone(),
     };
-    let ready = runtime.block_on(
-        controller.wait_ready(&expected, Duration::from_secs(35), || {
+    let startup_seconds = if cfg!(target_os = "macos") && launch.tun {
+        150
+    } else {
+        35
+    };
+    let ready = runtime.block_on(controller.wait_ready(
+        &expected,
+        Duration::from_secs(startup_seconds),
+        || {
             if rx.try_recv().is_ok() {
                 return Err("连接已取消".to_string());
             }
             if !matches!(core.try_wait(), Ok(None)) {
-                return Err("内核未能加载配置，请检查线路配置或重新连接".into());
+                return Err(if launch.tun {
+                    crate::tun::permission_hint()
+                } else {
+                    "内核未能加载配置，请检查线路配置或重新连接"
+                }
+                .into());
             }
             Ok(())
-        }),
-    );
-    if let Err(error) = ready {
+        },
+    ));
+    let ready = ready.and_then(|()| {
+        if launch.tun {
+            runtime.block_on(controller.verify_tun(true))
+        } else {
+            Ok(())
+        }
+    });
+    let stop_core = |core: &mut Child| {
+        if launch.tun && matches!(core.try_wait(), Ok(None)) {
+            let _ = runtime.block_on(controller.call(
+                reqwest::Method::PATCH,
+                "/configs",
+                Some(json!({"tun":{"enable":false}})),
+            ));
+        }
         let _ = core.kill();
         let _ = core.wait();
+    };
+    if let Err(error) = ready {
+        stop_core(&mut core);
         let recovery = proxy::recover(&launch.dir);
         println!(
             "{}",
@@ -964,8 +1088,7 @@ pub fn worker_main() -> i32 {
         }
     }
     let recovery = proxy::recover(&launch.dir);
-    let _ = core.kill();
-    let _ = core.wait();
+    stop_core(&mut core);
     let _ = std::fs::remove_file(launch.dir.join("runtime.yaml"));
     if recovery.is_ok() {
         0
@@ -1314,6 +1437,25 @@ mod tests {
         assert_eq!(data["rules"][3], "DOMAIN,taige.us,DIRECT");
     }
     #[test]
+    fn tun_is_owned_by_local_connection_and_keeps_the_selected_rules_and_loopback() {
+        let raw = "proxies: [{name: node, type: direct}]\nproxy-groups: []\nrules: ['MATCH,node']\ntun: {enable: true, file-descriptor: 99, auto-redirect: true}\ndns: {listen: '0.0.0.0:53'}";
+        let settings = RoutingSettings::default();
+        for active in [false, true] {
+            let config = runtime_config(raw, 1000, 1001, "s", &settings, active).unwrap();
+            let doc: serde_yaml::Value = serde_yaml::from_str(&config).unwrap();
+            assert_eq!(doc["tun"]["enable"], active);
+            assert_ne!(doc["tun"]["file-descriptor"].as_i64(), Some(99));
+            assert!(doc["tun"]["auto-redirect"].is_null());
+            assert!(doc["dns"]["listen"].is_null());
+            assert_eq!(doc["allow-lan"], false);
+            assert_eq!(
+                doc["rules"].as_sequence().unwrap().last().unwrap(),
+                "MATCH,node"
+            );
+        }
+    }
+
+    #[test]
     fn direct_dns_defaults_to_system_without_replacing_subscription_policies() {
         let raw = "proxies: [{name: one, type: direct}]\ndns: {enable: true, nameserver: [https://dns.example/dns-query], nameserver-policy: {'+.example.com': [https://special.example/dns-query]}}";
         let config: serde_yaml::Value =
@@ -1528,6 +1670,27 @@ pub(crate) mod integration {
             .await
             .unwrap();
         (core, controller)
+    }
+    #[test]
+    #[ignore = "requires a disposable host with TUN privileges"]
+    fn native_tun_transports() {
+        let raw = "proxies: [{name: fixture, type: socks5, server: 127.0.0.1, port: 1, udp: true}]\nproxy-groups: []\nrules: ['MATCH,fixture']";
+        let config = runtime_config(raw, 1, 2, "test", &RoutingSettings::default(), true).unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&config).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let binary = root.join("binaries").join(format!(
+            "mihomo-{}{}",
+            crate::host_target(),
+            if cfg!(windows) { ".exe" } else { "" }
+        ));
+        let mut test = cmd(if cfg!(windows) { "python" } else { "python3" })
+            .arg(root.join("../scripts/check-tun.py"))
+            .arg(binary)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(test.stdin.take().unwrap(), &parsed).unwrap();
+        assert!(test.wait().unwrap().success());
     }
     #[tokio::test]
     async fn bundled_core_routes_private_domains_locally_and_public_global_to_selected_proxy() {
@@ -2004,6 +2167,7 @@ pub(crate) mod integration {
         let input = worker.stdin.take().unwrap();
         let mut nodes = crate::nodes::Nodes::new(&core.1);
         nodes.engine = Some(Engine {
+            tun: false,
             worker,
             input,
             control: controller.clone(),

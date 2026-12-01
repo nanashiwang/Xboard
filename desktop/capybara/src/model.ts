@@ -27,6 +27,7 @@ export type View = {
     synced_at: number | null;
     sync_error: string | null;
     sync_error_code?: string | null;
+    capture_mode: "system" | "tun";
     connection: "connected" | "disconnected";
     connection_error: string | null;
     connection_checking?: boolean;
@@ -44,6 +45,7 @@ export const emptyView: View = {
     subscription: null,
     synced_at: null,
     sync_error: null,
+    capture_mode: "system",
     connection: "disconnected",
     connection_error: null,
     version,
@@ -200,8 +202,8 @@ export function statusMessage(view: View) {
         text:
             view.connection === "connected"
                 ? view.connection_checking
-                    ? "系统代理已开启，正在后台检测线路连通。"
-                    : "系统代理已开启，可以随时切换节点或检测连接。"
+                    ? `${view.capture_mode === "tun" ? "本机 TUN" : "系统代理"}已开启，正在后台检测线路连通。`
+                    : `${view.capture_mode === "tun" ? "本机 TUN" : "系统代理"}已开启，可以随时切换节点或检测连接。`
                 : "点击连接，卡皮巴拉为你打理接下来的连接。",
     };
 }

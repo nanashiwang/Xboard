@@ -261,6 +261,67 @@
     padding: 14px 18px;
     text-align: left;
 }
+.capture-card .current-node {
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+}
+.capture-row,
+.capture-options,
+.capture-options button {
+    display: flex;
+    align-items: center;
+}
+.capture-row {
+    border-top: 1px solid var(--home-border);
+    justify-content: space-between;
+    gap: 8px;
+    margin-inline: 14px;
+    padding-block: 8px;
+}
+.capture-label {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+.capture-label strong {
+    font-size: 13px;
+}
+.capture-label small {
+    color: var(--home-muted);
+    font-size: 11px;
+}
+.capture-options {
+    flex-shrink: 0;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    background: var(--soft);
+}
+.capture-options button {
+    gap: 5px;
+    border-radius: 8px;
+    padding: 7px 9px;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+}
+.capture-options button[aria-pressed="true"] {
+    background: var(--panel);
+    color: var(--accent);
+    font-weight: 650;
+    box-shadow: 0 1px 4px #14375218;
+}
+.capture-options button:disabled[aria-pressed="true"] {
+    opacity: 1;
+}
+@media (max-width: 1050px) {
+    .capture-row {
+        margin-inline: 10px;
+    }
+    .capture-options button {
+        padding-inline: 6px;
+    }
+}
 .current-node-copy {
     display: grid;
     gap: 7px;

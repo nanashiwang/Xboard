@@ -150,6 +150,15 @@ export async function command<T = View>(
 ): Promise<T> {
     if (native) return invoke<T>(name, args);
     if (preview) {
+        if (name === "set_capture_mode") {
+            if (demo.connection === "connected")
+                throw { message: "请先断开，再切换接管方式" };
+            demo = {
+                ...demo,
+                capture_mode: args?.mode === "tun" ? "tun" : "system",
+            };
+            return structuredClone(demo) as T;
+        }
         if (name === "fetch_notices") {
             const { noticePreview } = await import("./notice-preview");
             return (await noticePreview(preview, Number(args?.page || 1))) as T;

@@ -11,6 +11,7 @@ mod residential;
 mod residential_bridge;
 mod routing;
 mod subscription;
+mod tun;
 mod updates;
 use account::{Account, BrowserSession, Fault};
 use serde::Serialize;
@@ -23,6 +24,7 @@ use std::{
 };
 use tauri::{Manager, State};
 use tokio::sync::Mutex;
+use tun::CaptureMode;
 
 pub fn private_write(path: &Path, content: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
@@ -67,6 +69,7 @@ struct View {
     synced_at: Option<u64>,
     sync_error: Option<String>,
     sync_error_code: Option<String>,
+    capture_mode: CaptureMode,
     connection: String,
     connection_error: Option<String>,
     connection_checking: bool,
@@ -87,6 +90,7 @@ impl Default for View {
             synced_at: None,
             sync_error: None,
             sync_error_code: None,
+            capture_mode: CaptureMode::System,
             connection: "disconnected".into(),
             connection_error: None,
             connection_checking: false,
@@ -158,6 +162,7 @@ impl ConnectionChecks {
 }
 
 struct PendingCheck {
+    tun: bool,
     control: engine::Controller,
     generation: u64,
 }
@@ -183,7 +188,7 @@ fn finish_check(
 
 fn spawn_connection_check(state: Arc<Mutex<Runtime>>, pending: PendingCheck) {
     tauri::async_runtime::spawn(async move {
-        let result = pending.control.check().await;
+        let result = pending.control.check_path(pending.tun).await;
         state.lock().await.complete_check(pending, result).await;
     });
 }
@@ -265,6 +270,10 @@ impl Runtime {
                 return Err(error);
             }
         }
+        let tun = self.view.capture_mode == CaptureMode::Tun;
+        if tun && self.view.connection != "connected" {
+            nodes.set_tun(true).await?;
+        }
         let control = std::ops::Deref::deref(
             nodes
                 .engine
@@ -274,9 +283,15 @@ impl Runtime {
         .clone();
         self.checks
             .reconcile_route(&mut self.view, nodes.route_revision);
-        let activated =
-            activate_connection(&mut self.view, || proxy::enable(&self.dir, control.port))?;
+        let activated = activate_connection(&mut self.view, || {
+            if tun {
+                Ok(())
+            } else {
+                proxy::enable(&self.dir, control.port)
+            }
+        })?;
         let pending = activated.then(|| PendingCheck {
+            tun,
             control,
             generation: self
                 .checks
@@ -621,7 +636,10 @@ async fn browser_login_job(
                     .await
                 {
                     Ok(()) => {
-                        rt.view = View::default();
+                        rt.view = View {
+                            capture_mode: rt.view.capture_mode,
+                            ..View::default()
+                        };
                         rt.view.logged_in = true;
                         let _ = rt.sync().await;
                         if let Some(window) = rt.app.get_webview_window("main") {
@@ -768,7 +786,10 @@ async fn logout(state: State<'_, AppState>) -> Result<View, Fault> {
     let mut rt = state.0.lock().await;
     rt.shutdown().await?;
     rt.account.logout().await?;
-    rt.view = View::default();
+    rt.view = View {
+        capture_mode: rt.view.capture_mode,
+        ..View::default()
+    };
     Ok(rt.view.clone())
 }
 #[tauri::command]
@@ -809,9 +830,28 @@ async fn select_and_connect(
 }
 
 #[tauri::command]
+async fn set_capture_mode(state: State<'_, AppState>, mode: CaptureMode) -> Result<View, Fault> {
+    let mut rt = state.0.lock().await;
+    if rt.view.connection == "connected" {
+        return Err(Fault::local("请先断开，再切换接管方式"));
+    }
+    mode.save(&rt.dir)?;
+    rt.view.capture_mode = mode;
+    Ok(rt.view.clone())
+}
+
+#[tauri::command]
 async fn disconnect(state: State<'_, AppState>) -> Result<View, Fault> {
     let mut rt = state.0.lock().await;
+    let mut nodes = rt.nodes.lock().await;
+    let restore = if nodes.engine.as_ref().is_some_and(|e| e.tun) {
+        nodes.set_tun(false).await
+    } else {
+        Ok(())
+    };
+    drop(nodes);
     rt.disconnect()?;
+    restore?;
     Ok(rt.view.clone())
 }
 #[tauri::command]
@@ -826,6 +866,7 @@ async fn check_connection(state: State<'_, AppState>) -> Result<View, Fault> {
         let generation = rt.checks.begin(&mut rt.view, route);
         (
             PendingCheck {
+                tun: rt.view.proxy_id.is_none() && rt.view.capture_mode == CaptureMode::Tun,
                 control,
                 generation,
             },
@@ -834,7 +875,7 @@ async fn check_connection(state: State<'_, AppState>) -> Result<View, Fault> {
     };
     let result = match expected {
         Some(address) => residential::check_exit(&pending.control, &address).await,
-        None => pending.control.check().await,
+        None => pending.control.check_path(pending.tun).await,
     };
     let mut rt = state.0.lock().await;
     rt.complete_check(pending, result).await;
@@ -918,6 +959,7 @@ fn main() {
             }
             private_write(&dir.join("geoip.metadb"), &data).map_err(std::io::Error::other)?;
             let mut view = View {
+                capture_mode: CaptureMode::load(&dir),
                 connection_error: proxy::recover(&dir).err(),
                 ..View::default()
             };
@@ -996,6 +1038,7 @@ fn main() {
             logout,
             connect,
             select_and_connect,
+            set_capture_mode,
             disconnect,
             routing::routing_snapshot,
             routing::save_routing,

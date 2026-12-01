@@ -310,3 +310,37 @@ it("家宽连接显示已购出口和中转线路并支持从首页复检", () =
     expect(screen.getByText("连接待检查")).toBeTruthy();
     expect(screen.getByText("出口检测超时")).toBeTruthy();
 });
+
+it("断开时可选择本机 TUN，连接期间锁定接管方式，家宽显示实际系统代理", () => {
+    const { props, onAction, rerender } = setup({ connection: "disconnected" });
+    const tun = () =>
+        screen.getByRole("button", { name: "本机 TUN" }) as HTMLButtonElement;
+    fireEvent.click(tun());
+    expect(onAction).toHaveBeenCalledWith("set_capture_mode", { mode: "tun" });
+    rerender(
+        <Home
+            {...props}
+            view={{
+                ...props.view,
+                capture_mode: "tun",
+                connection: "connected",
+            }}
+        />,
+    );
+    expect(tun().getAttribute("aria-pressed")).toBe("true");
+    expect(tun().disabled).toBe(true);
+    expect(screen.getByText("本机 TUN 已开启")).toBeTruthy();
+    rerender(
+        <Home
+            {...props}
+            view={{
+                ...props.view,
+                capture_mode: "tun",
+                connection: "connected",
+                proxy_id: 12,
+            }}
+        />,
+    );
+    expect(tun().getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("家宽代理使用系统代理")).toBeTruthy();
+});

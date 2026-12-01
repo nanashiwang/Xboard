@@ -188,6 +188,58 @@ impl Nodes {
         self.invalidate();
         Ok(())
     }
+    pub async fn set_tun(&mut self, enabled: bool) -> Result<(), Fault> {
+        let engine = self.engine.as_ref().ok_or("节点尚未准备好")?;
+        if engine.tun == enabled {
+            return Ok(());
+        }
+        // A fresh process also gives macOS a fresh, session-owned utun descriptor.
+        // A disconnect must close it even if the old controller cannot answer.
+        let selected = match engine.all_routes().await {
+            Ok(routes) => routes,
+            Err(error) if enabled => return Err(error.into()),
+            Err(_) => self.view.routes.clone(),
+        };
+        let content = engine.content().to_owned();
+        let binary = self.binary.clone().ok_or("未找到内核")?;
+        self.route_revision += 1;
+        let mut old = self.engine.take().unwrap();
+        old.stop()?;
+        drop(old);
+        let start = |tun| {
+            Engine::start_selected(
+                &self.dir,
+                binary.clone(),
+                &content,
+                &self.routing.settings,
+                tun,
+                &selected,
+            )
+        };
+        let error = match start(enabled).await {
+            Ok(engine) => {
+                self.engine = Some(engine);
+                None
+            }
+            Err(error) => {
+                if enabled {
+                    self.engine = start(false).await.ok();
+                }
+                Some(error)
+            }
+        };
+        if let Some(engine) = &self.engine {
+            self.view.routes = engine
+                .routes()
+                .await
+                .unwrap_or_else(|_| self.view.routes.clone());
+        } else {
+            self.view.routes.clear();
+            self.view.subscription_synced_at = None;
+        }
+        self.changed();
+        error.map_or(Ok(()), |e| Err(e.into()))
+    }
     pub async fn select_route(&mut self, group: String, name: String) -> Result<NodeView, Fault> {
         if !self
             .view

@@ -388,7 +388,9 @@ export default function App() {
                         notice={attention ? statusCard : null}
                     />
                 )}
-                {(view !== emptyView || page === "plans" || page === "wallet") && (
+                {(view !== emptyView ||
+                    page === "plans" ||
+                    page === "wallet") && (
                     <Plans
                         view={view}
                         active={page === "plans" || page === "wallet"}
@@ -528,10 +530,15 @@ export default function App() {
                             </article>
                             <article>
                                 <Monitor />
-                                <h3>系统代理怎么用</h3>
+                                <h3>如何选择接管方式</h3>
                                 <p>
-                                    点击连接后，为遵循系统代理的应用提供连接。首版暂不支持
-                                    TUN；Linux 目前支持 GNOME 桌面。
+                                    浏览器等应用可用系统代理。游戏和命令行可在首页选「本机
+                                    TUN」再连接，UDP 需要节点支持。
+                                    {view.platform === "macos"
+                                        ? "Mac 会请求本次网络设置授权。"
+                                        : view.platform === "windows"
+                                          ? "Windows 请从托盘退出后，以管理员身份启动客户端。"
+                                          : "Linux 需要 /dev/net/tun 和内核的 CAP_NET_ADMIN 权限。"}
                                 </p>
                             </article>
                             <article>
