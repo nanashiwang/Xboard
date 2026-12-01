@@ -6,7 +6,9 @@
 
 本地前端 95 项、发布脚本 17 项，Rust 79 项通过，另有 3 项按环境运行。生产前端构建通过。Playwright 核对 760×620、1000×620、1180×780 控件可见性，测试了选择 TUN。独立 Linux 网络命名空间内，未设代理的 TCP 和 UDP 均通过所选测试节点返回特定字节，断开后网卡已消失。本机现有 macOS 网络未切换，真实账号游戏与系统授权弹窗未现场验收。隔离环境额外验证了缺权限时网卡保持关闭，全量默认路由开启后普通 TCP/UDP 仍命中所选节点，断开后内核策略路由与连接前逐条相同。
 
-[四目标签名发布](https://github.com/nanashiwang/Xboard/actions/runs/46597607531)于北京时间 15:28 完成。Apple Silicon、Intel Mac、Windows x64、Linux x64 的普通 TCP、UDP 测试均通过；Mac 使用 runner 管理权限替代交互授权。[正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28) 标签指向 master 的 92bf361。已核对 21 项附件、更新索引和校验清单。下载目录测试 16 项／169 个断言、同步测试 7 项、Hub 测试 8 项通过，静态包已构建；官网部署与公开分发另行验收。
+[四目标签名发布](https://github.com/nanashiwang/Xboard/actions/runs/46597607531)于北京时间 15:28 完成。Apple Silicon、Intel Mac、Windows x64、Linux x64 的普通 TCP、UDP 测试均通过；Mac 使用 runner 管理权限替代交互授权。[正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28) 标签指向 master 的 92bf361。已核对 21 项附件、更新索引和校验清单。下载目录测试 16 项／169 个断言、同步测试 7 项、Hub 测试 8 项通过，静态包校验通过。
+
+下载清单 f69a6f4 的[镜像构建](https://github.com/nanashiwang/Xboard/actions/runs/46599299970)、[主站文件同步](https://github.com/nanashiwang/Xboard/actions/runs/46599347989)和[官网部署](https://github.com/nanashiwang/Xboard/actions/runs/46600122521)通过。生产容器 Healthy，运行版本为 f69a6f4。备用下载站 Pages 生产部署 fe3bf429-44d4-4794-9e31-4a4bfb72f935。[独立分发验收](https://github.com/nanashiwang/Xboard/actions/runs/46599902356)通过，覆盖 21 个发布附件、两路更新签名与备用域整包。公网回读两站更新索引与 Release 摘要一致，两个下载页均列出五个新版安装包，主站五个文件的 Range 均返回 206 和正确总长度。
 
 <a id="desktop-release-20261201"></a>
 

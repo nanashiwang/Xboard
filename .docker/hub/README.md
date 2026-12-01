@@ -20,6 +20,6 @@ python3 .docker/hub/build.py /absolute/output/dist
 
 `build.py OUTPUT --release-directory VERIFIED_RELEASE_FILES`核对发布清单摘要后复制`capybara-hub.json`和`capybara-entrypoints.json`，并生成`_worker.js`与`_routes.json`。Cloudflare Pages控制台Direct Upload支持此单文件Worker；恢复JSON走静态存储、no-store，安装包由Worker限制到既有清单中的GitHub固定版本来源，禁止Go依赖、任意代理及用户凭据转发。上传ZIP必须包含所有静态文件、Worker、路由和恢复JSON。
 
-2026-12-01 已发布 0.1.27；生产部署编号和构建清单提交见 `hosting.json`。官网与 Hub 指向同一已验签 Release，旧版本文件保留以兼容已经取得旧索引的客户端。完整分发验收见 [0.1.27 分发验收](https://github.com/nanashiwang/Xboard/actions/runs/46573597630)。
+2026-12-01 已发布 0.1.28；生产部署编号和构建清单提交见 `hosting.json`。官网与 Hub 指向同一已验签 Release，旧版本文件保留以兼容已经取得旧索引的客户端。完整分发验收见 [0.1.28 分发验收](https://github.com/nanashiwang/Xboard/actions/runs/46599902356)。
 
 备用官网为`https://app.capybarahub.fyi/`，源站部署由Configure Hub Domain流程管理。更新入口清单时先部署并验收新服务域，修改`desktop/capybara/service-entrypoints.json`的origins、递增sequence、调整签发/到期时间，再通过已有签名流水线发布和同步；客户端拒绝未签名、过期及回退内容。发行私钥不进入Hub或应用服务器。见[恢复决定](../../.agents/notes/implemented/architecture/2026-11-03-client-hub-recovery.md)。
