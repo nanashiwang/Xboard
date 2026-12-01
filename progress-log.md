@@ -6,6 +6,10 @@
 
 [正式发布工作流](https://github.com/nanashiwang/Xboard/actions/runs/46571468644)于北京时间 12:02 发布 [0.1.27](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.27)，标签指向 master 的 ee56364。Release 含 21 项附件。回读核对文件名、大小和 SHA-256，并比对公开更新索引与合并校验清单。官网清单保留旧包；本地下载目录 16 项／169 个断言、同步脚本 7 项、Hub 8 项检查及静态站构建通过。[Mac 登录决定](./.agents/notes/implemented/bug-fix/2026-11-23-capybara-upgrade-session.md)
 
+下载清单 acae1b0 已推送 master，README 和本日志已从 GitHub 按该提交逐字节核对。[主站文件同步](https://github.com/nanashiwang/Xboard/actions/runs/46573351610)、[镜像构建](https://github.com/nanashiwang/Xboard/actions/runs/46573324292)和[官网部署](https://github.com/nanashiwang/Xboard/actions/runs/46573860529)均通过。生产容器 Healthy，运行版本为 acae1b0。Hub 生产部署编号为 d64cf874-4131-41b5-bada-5c306ea4c458。
+
+[独立分发验收](https://github.com/nanashiwang/Xboard/actions/runs/46573597630)核对了 21 项 Release 附件、Hub 的 7 个完整包和 2 份恢复数据，并验证两路四平台更新签名及入口签名。公网另行核对主站五个安装包的 206 响应及总大小，两站更新索引摘要与 Release 一致，两个下载页均列出新版安装包。用户正在使用的客户端未做覆盖升级或登录迁移实测。
+
 <a id="desktop-review-20261201"></a>
 
 ## 2026-12-01 桌面 0.1.27 发布前审查
