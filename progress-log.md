@@ -4,7 +4,9 @@
 
 复核 4470e23 的连接与节点选择路径。普通节点复用同一内核控制器，切换节点时仍在途的旧检测可能覆盖新节点状态。手动复检在完成时才更新检测序号，断开重连后也可能写回旧结果。现在线路选择或配置重载会作废旧线路的检测，手动与自动检测在发起时各自领取序号。套餐缓存也核对服务端到期时间，到期或时间格式异常时重新查询。[连接检测决定](./.agents/notes/implemented/feature/2026-12-01-capybara-instant-connect.md)
 
-本地 Rust 78 项通过，2 项按原设置忽略（钥匙串人工操作、在线家宽端点）。回归覆盖同控制器切换线路、重连、手动与自动检测交错以及套餐恰在缓存期内到期。前端 94 项、发布脚本 17 项、生产前端构建、Rust 格式和 Clippy 检查通过。隔离 SQLite 环境中的商店与 Stripe Checkout 回归 31 项、222 个断言通过。
+本地 Rust 78 项通过，2 项按原设置忽略（钥匙串人工操作、在线家宽端点）。回归覆盖同控制器切换线路、重连、手动与自动检测交错以及套餐恰在缓存期内到期。前端 94 项、发布脚本 17 项、生产前端构建、Rust 格式和 Clippy 检查通过。隔离 SQLite 环境中的商店与 Stripe Checkout 回归 31 项、222 个断言通过。扩大至 Desktop 与 Payments 后，116 项中 115 项通过、1 项因环境缺少 sing-box 二进制跳过，共 1145 个断言。
+
+[修复提交 4b63f9b](https://github.com/nanashiwang/Xboard/commit/4b63f9bec425441e5b8e2d3af67969ae9966c76d) 已推送 master，并从 GitHub 按该提交逐字节核对 README 和本日志。[四目标桌面构建](https://github.com/nanashiwang/Xboard/actions/runs/46567696455)完成，四份 Actions 安装包构建产物均已上传。Windows 首轮家宽集成测试等待本地内核就绪 35 秒超时，同一提交仅重跑失败任务后通过，首次超时的具体原因尚未确认。[笔记检查](https://github.com/nanashiwang/Xboard/actions/runs/46567696433)和[容器镜像构建](https://github.com/nanashiwang/Xboard/actions/runs/46567696395)均通过。
 
 版本沿用尚未发布的 0.1.27。仓库缺少正式 Mac 构建所需的 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`，本机钥匙串也没有有效发行身份。当前公开版本为 [0.1.25](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.25)。本次未部署，也未实测生产客户端升级。
 
