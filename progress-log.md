@@ -1,3 +1,11 @@
+<a id="desktop-release-20261201"></a>
+
+## 2026-12-01 卡皮巴拉 0.1.27 正式发布
+
+用户确认复用 YuanHeng 的 Apple 发行身份。本地核对证书、私钥与导出密码匹配后，通过 GitHub Secrets 为 Xboard 配置签名。在 Apple Silicon 和 Intel runner 上，两个分别签名的探针成功交接钥匙串条目，安装包通过应用标识和签名校验。Intel 首轮前端测试等待「恢复登录」按钮超时，本地复跑该文件 7 项通过；在原提交仅重跑失败任务后，四目标构建及发布通过。签名和发布过程未操作生产用户的登录凭据。
+
+[正式发布工作流](https://github.com/nanashiwang/Xboard/actions/runs/46571468644)于北京时间 12:02 发布 [0.1.27](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.27)，标签指向 master 的 ee56364。Release 含 21 项附件。回读核对文件名、大小和 SHA-256，并比对公开更新索引与合并校验清单。官网清单保留旧包；本地下载目录 16 项／169 个断言、同步脚本 7 项、Hub 8 项检查及静态站构建通过。[Mac 登录决定](./.agents/notes/implemented/bug-fix/2026-11-23-capybara-upgrade-session.md)
+
 <a id="desktop-review-20261201"></a>
 
 ## 2026-12-01 桌面 0.1.27 发布前审查
@@ -8,7 +16,7 @@
 
 [修复提交 4b63f9b](https://github.com/nanashiwang/Xboard/commit/4b63f9bec425441e5b8e2d3af67969ae9966c76d) 已推送 master，并从 GitHub 按该提交逐字节核对 README 和本日志。[四目标桌面构建](https://github.com/nanashiwang/Xboard/actions/runs/46567696455)完成，四份 Actions 安装包构建产物均已上传。Windows 首轮家宽集成测试等待本地内核就绪 35 秒超时，同一提交仅重跑失败任务后通过，首次超时的具体原因尚未确认。[笔记检查](https://github.com/nanashiwang/Xboard/actions/runs/46567696433)和[容器镜像构建](https://github.com/nanashiwang/Xboard/actions/runs/46567696395)均通过。
 
-版本沿用尚未发布的 0.1.27。仓库缺少正式 Mac 构建所需的 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`，本机钥匙串也没有有效发行身份。当前公开版本为 [0.1.25](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.25)。本次未部署，也未实测生产客户端升级。
+审查当时，0.1.27 等待发行签名，仓库缺少 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`，本机钥匙串也没有有效发行身份。当时公开版本为 [0.1.25](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.25)。本次未部署，也未实测生产客户端升级。
 
 <a id="capybara-instant-connect-20261201"></a>
 
