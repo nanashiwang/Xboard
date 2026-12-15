@@ -1,6 +1,6 @@
 # 卡皮巴拉桌面客户端
 
-蓝色山水旅行水豚首页与地球头像图标，面向本站账号的 Windows、macOS、Linux 桌面客户端。源码版本 **0.1.28**，发行状态以根目录进展为准。未登录首页及登录弹窗提供“注册账号”，在官网注册后返回授权页，确认即可登录客户端；沿用官网验证码、邀请码及注册策略。代码位于 Xboard 仓库的独立 desktop/capybara 工程，PHP 镜像不包含桌面构建文件。
+蓝色山水旅行水豚首页与地球头像图标，面向本站账号的 Windows、macOS、Linux 桌面客户端。源码版本 **0.1.29**，发行状态以根目录进展为准。未登录首页及登录弹窗提供“注册账号”，在官网注册后返回授权页，确认即可登录客户端；沿用官网验证码、邀请码及注册策略。代码位于 Xboard 仓库的独立 desktop/capybara 工程，PHP 镜像不包含桌面构建文件。
 
 ## 已实现
 
@@ -39,7 +39,7 @@
 | macOS | Apple Silicon / Intel，DMG | networksetup；最低系统版本 12 |
 | Linux | x64，DEB / AppImage | GNOME / gsettings，需要桌面会话和系统密钥环 |
 
-- 首页当前线路下可选「系统代理」或「本机 TUN」。普通套餐的 TUN 通过虚拟网卡接管游戏、命令行等应用，仍按规则、全局或直连模式选路。UDP 需节点支持；已购家宽使用系统代理。断开后可更换接管方式。Mac 每次连接时授权临时网卡和 DNS；Windows 先从托盘退出，再以管理员身份启动。Linux 需可用的 /dev/net/tun 和内核网络权限。使用 DEB 时，管理员可用 `dpkg -L capybara` 确认安装包内的 mihomo 路径，再对该 root 管理的文件执行 `sudo setcap cap_net_admin,cap_net_raw+ep /实际安装路径/mihomo`，更新后重查。AppImage 挂载为只读，需配置 TUN 权限时使用 DEB。参见[接管决定](../../.agents/notes/implemented/feature/2026-12-01-capybara-local-tun.md)。
+- 首页当前线路下可选「系统代理」或「本机 TUN」。普通套餐的 TUN 通过虚拟网卡接管游戏、命令行等应用，仍按规则、全局或直连模式选路。UDP 需节点支持；已购家宽使用系统代理。断开后可更换接管方式。Mac 每次连接时授权临时网卡和 DNS。Windows 选中本机 TUN 且提示缺少权限时，点「以管理员身份重启」，确认系统授权，在新窗口重新连接。取消授权后仍可选系统代理。Linux 需可用的 /dev/net/tun 和内核网络权限。使用 DEB 时，管理员可用 `dpkg -L capybara` 确认安装包内的 mihomo 路径，再对该 root 管理的文件执行 `sudo setcap cap_net_admin,cap_net_raw+ep /实际安装路径/mihomo`，更新后重查。AppImage 挂载为只读，需配置 TUN 权限时使用 DEB。参见[接管决定](../../.agents/notes/implemented/feature/2026-12-01-capybara-local-tun.md)。
 - Linux KDE 等其他桌面的自动代理适配、Windows/Linux ARM 安装包不在此次矩阵中。
 - 服务端计费上报有延迟，30 秒轮询不代表字节级实时计费。节点更新与流量状态查询是两个独立周期。
 - 站点 API 固定为 `https://capybarago.uk`，使用系统外的直连 HTTP 客户端并禁止重定向；其他软件或系统级 TUN 仍可能影响真实路由。
@@ -64,6 +64,8 @@ npm run desktop:dev
 `core-assets.json` 固定 Mihomo v1.19.33 的官方资产及 SHA-256。`core:prepare` 校验压缩包后解压，不在用户首次连接时下载内核。可通过 `CAPYBARA_CORE_ARCHIVE` 提供预下载的同一官方压缩包，摘要不符即失败。内置 `geoip.metadb` 同样验证固定摘要，避免首次启动依赖远端规则下载。
 
 开发预览支持 `?preview=notices-empty`、`notices-error` 检查通知空态和错误；`?preview=active` 展示模拟公告。邀请支持 `invite-guest`、`invite-empty`、`invite-error` 等场景，全部仅开发环境启用。
+
+在开发服务器打开 `?preview=win-tun`，可预览 Windows 选中本机 TUN 且尚未提权的首页。浏览器内点击重启按钮只模拟授权成功。真实 UAC 弹窗需在 Windows 客户端验收。
 
 开发界面：`npm run dev` 后访问 `http://127.0.0.1:1420/`。套餐预览支持 `?preview=store-guest`、`store-pending`、`store-qr`、`store-processing`、`store-empty`、`store-error`。只有开发服务器支持 `?preview=active`、`?preview=exhausted`、`?preview=offline`，明确标注模拟数据；生产构建关闭模拟桥接，普通浏览器不能登录或修改系统代理。
 

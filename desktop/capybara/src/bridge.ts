@@ -50,6 +50,14 @@ if (preview === "keychain")
     demo = { ...emptyView, platform: "macos", session_needs_unlock: true };
 if (preview === "store-guest" || preview === "invite-guest")
     demo = { ...emptyView, platform: "macos" };
+if (preview === "win-tun")
+    demo = {
+        ...demo,
+        platform: "windows",
+        capture_mode: "tun",
+        tun_elevated: false,
+        tun_fault: null,
+    };
 let demoNodes: NodeView = {
     revision: 1,
     loading: false,
@@ -124,10 +132,22 @@ function resetPreviewCheck() {
     clearTimeout(previewCheckTimer);
     demo = { ...demo, connection_checking: false, connection_error: null };
 }
+function checkPreviewTunPermission() {
+    if (demo.capture_mode === "tun" && demo.tun_elevated === false) {
+        demo = { ...demo, tun_fault: "elevation_required" };
+        throw {
+            code: "TUN_ELEVATION_REQUIRED",
+            message:
+                "本机 TUN 需要管理员权限。请点击“以管理员身份重启”，允许系统授权后再连接。",
+        };
+    }
+}
 function previewConnect() {
+    checkPreviewTunPermission();
     if (demo.connection === "connected") return;
     demo = {
         ...demo,
+        tun_fault: null,
         connection: "connected",
         connection_error: null,
         connection_checking: true,
@@ -156,6 +176,17 @@ export async function command<T = View>(
             demo = {
                 ...demo,
                 capture_mode: args?.mode === "tun" ? "tun" : "system",
+            };
+            return structuredClone(demo) as T;
+        }
+        if (name === "restart_as_admin") {
+            if (demo.platform !== "windows" && demo.tun_elevated == null)
+                throw { message: "当前系统无需以管理员身份重启" };
+            await new Promise((resolve) => setTimeout(resolve, 180));
+            demo = {
+                ...demo,
+                tun_elevated: true,
+                tun_fault: null,
             };
             return structuredClone(demo) as T;
         }
@@ -290,6 +321,7 @@ export async function command<T = View>(
         }
         if (name === "select_route" || name === "select_and_connect") {
             await new Promise((resolve) => setTimeout(resolve, 180));
+            if (name === "select_and_connect") checkPreviewTunPermission();
             resetPreviewCheck();
             if (args?.group === "GLOBAL")
                 selectPreviewGlobal(String(args?.name));

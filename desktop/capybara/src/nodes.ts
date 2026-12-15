@@ -72,7 +72,8 @@ export function useNodes() {
         synced: number | null;
         interval: number;
     } | null>(null);
-    const selecting = useRef(false),
+    const selectSeq = useRef(0),
+        selecting = useRef(false),
         testing = useRef(false),
         alive = useRef(true);
     const merge = (next: NodeView) => {
@@ -136,9 +137,11 @@ export function useNodes() {
     const select = async (
         group: string,
         name: string,
+        isCurrent: () => boolean = () => true,
     ): Promise<View | void> => {
         if (selecting.current || subscriptionMutation.current || view.loading)
             return;
+        const seq = ++selectSeq.current;
         selecting.current = true;
         setPending({ group, name });
         setError("");
@@ -147,13 +150,15 @@ export function useNodes() {
                 group,
                 name,
             });
-            merge(next.nodes);
+            if (alive.current && isCurrent()) merge(next.nodes);
             return next.view;
         } catch (e) {
-            if (alive.current) setError(errorText(e));
+            if (alive.current && isCurrent()) setError(errorText(e));
         } finally {
-            selecting.current = false;
-            if (alive.current) setPending(null);
+            if (seq === selectSeq.current) {
+                selecting.current = false;
+                if (alive.current) setPending(null);
+            }
         }
     };
     const test = async () => {
@@ -174,11 +179,12 @@ export function useNodes() {
             testing.current = false;
         }
     };
-    const refresh = async () => {
+    const refresh = async (isCurrent: () => boolean = () => true) => {
         try {
-            merge(await command<NodeView>("nodes_snapshot"));
+            const next = await command<NodeView>("nodes_snapshot");
+            if (alive.current && isCurrent()) merge(next);
         } catch (e) {
-            if (alive.current) setError(errorText(e));
+            if (alive.current && isCurrent()) setError(errorText(e));
         }
     };
     const updateSubscription = async (seconds?: number) => {
@@ -230,6 +236,14 @@ export function useNodes() {
             if (alive.current) setSubscriptionPending(null);
         }
     };
+    const clearError = () => {
+        if (alive.current) setError("");
+    };
+    const clearPending = () => {
+        selectSeq.current++;
+        selecting.current = false;
+        if (alive.current) setPending(null);
+    };
     return {
         view,
         pending,
@@ -238,6 +252,8 @@ export function useNodes() {
         select,
         test,
         refresh,
+        clearError,
+        clearPending,
         subscriptionPending,
         subscriptionError,
         subscriptionMessage,

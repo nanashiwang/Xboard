@@ -1,3 +1,7 @@
+### 卡皮巴拉桌面 0.1.29（待发布）· Windows 本机 TUN 启动修复与一键提权
+
+Windows 连接本机 TUN 时会等待 Wintun 网卡就绪。缺少权限时，可以直接在首页点「以管理员身份重启」。**源码 0.1.29 已准备并推送 `master`，等待四平台 CI 构建核验。当前公开正式版仍为 0.1.28。** [排查与验证进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
+
 ### 卡皮巴拉桌面 0.1.28 · 本机 TUN
 
 首页当前线路下可选「系统代理」或「本机 TUN」。游戏和命令行可随普通套餐的线路分流，UDP 需要节点支持。接管方式与规则、全局、直连可独立选择。四目标已完成 TUN 收发与签名发布，官网和备用下载站均已上线。[下载 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28) · [使用和权限说明](./desktop/capybara/README.md) · [验收与发行状态](./progress-log.md#local-tun-20261201)

@@ -1,3 +1,20 @@
+<a id="win-tun-fix-20261215"></a>
+
+## 2026-12-15 卡皮巴拉 0.1.29 修复 Windows 本机 TUN 启动竞态与一键提权
+
+用户在 Windows 打开 TUN 时收到这条提示。
+
+> 不能打开tun模式。本机 TUN 未开启。请从托盘退出后，以管理员身份运行卡皮巴拉，并检查其他 VPN 是否占用网卡。
+
+0.1.28 发布构建中，从 Mixed 端口监听到 TUN 监听，Windows x64 用了 2.69 秒，Linux x64 约 2 毫秒，Apple Silicon 约 6 毫秒，Intel Mac 约 17 毫秒。旧 `ExpectedConfig` 缺少 `tun.enable` 条件，后续无锁 `GET /configs` 在建卡期间可能读到 `false`，导致客户端误报并停掉内核。关窗只会隐藏到托盘，再用管理员身份启动可能唤回原有普通实例。生产配置用 `silent` 且丢弃两路内核输出，单凭用户看到的提示无法区分权限、驱动或占用。旧 Python 验收直接启动内核并自行等待 TUN，跳过了生产 `worker_main` 的判断。[Run 46597607531](https://github.com/nanashiwang/Xboard/actions/runs/46597607531)
+
+0.1.29 将网卡状态纳入就绪条件，增加脱敏故障类别与首页管理员重启入口。普通节点和家宽跨页切换后，较早操作返回的状态或错误不会覆盖新连接。[方案与取舍](./.agents/notes/implemented/bug-fix/2026-12-15-capybara-windows-tun-startup.md)
+
+- **版本升级后本地复测（macOS）**　`npm test` 退出 0（Vitest 13 个文件、107 项通过，Node 脚本 17 项通过）。`npm run build` 退出 0。`cargo fmt --check`、`cargo test --locked` 均退出 0，Rust 89 项通过、3 项按环境忽略（原生钥匙串、特权 TUN 收发、在线家宽端点）。`python3 .agents/workflow.py verify` 退出 0，笔记目录、格式、相对链接与归档封印检查通过。
+- **交付前的独立验收**　Playwright 在 1440×900、1180×780、1180×720、1000×620、760×620、390×844 六个视口验证提权条、模拟重启和切回系统代理，退出 0。Carbon 审查 Rust 后端通过，Astra 的前端终审及 4 项追加竞态复验通过，Neon 已复核桌面和移动实图。真实 Windows UAC 的同意、取消和异账号重启仍待实机验收。
+
+本次 `master` 推送用于验证四个构建目标（Apple Silicon Mac、Intel Mac、Windows x64、Linux x64），GitHub Actions 结果待推送后核验。0.1.29 尚未发布 Release，官网和 Hub 生产下载清单仍指向公开正式版 0.1.28。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28)
+
 <a id="local-tun-20261201"></a>
 
 ## 2026-12-01 桌面 0.1.28 本机 TUN 与首页接管方式

@@ -250,6 +250,9 @@ pub async fn install_update(
 ) -> Result<UpdateView, Fault> {
     let monitor = state.0.clone();
     let (mut update, manual) = {
+        // Serialize the install claim with the UAC handoff, not the download itself.
+        let rt = runtime.0.lock().await;
+        rt.ensure_not_exiting()?;
         let mut data = monitor.data.lock().unwrap();
         let update = data
             .update

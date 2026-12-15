@@ -337,3 +337,1129 @@ it("点击节点后先显示检测中，后台检测结果由状态轮询带回"
     ).toBeTruthy();
     expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
 });
+
+it("Windows 未提权连接更新 TUN 故障码，诊断摘要与提权重启流程一致", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", {
+        ...navigator,
+        clipboard: { writeText },
+    });
+    backend = {
+        ...backend,
+        platform: "windows",
+        capture_mode: "tun",
+        tun_elevated: false,
+        tun_fault: null,
+    };
+    const elevateGate = deferred<View>();
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") return structuredClone(backend) as never;
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "desktop_settings")
+            return {
+                autostart_enabled: false,
+                background_available: true,
+            } as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "connect") {
+            if (
+                backend.capture_mode === "tun" &&
+                backend.tun_elevated === false
+            ) {
+                backend = { ...backend, tun_fault: "elevation_required" };
+                throw {
+                    code: "TUN_ELEVATION_REQUIRED",
+                    message:
+                        "本机 TUN 需要管理员权限。请点击“以管理员身份重启”，允许系统授权后再连接。",
+                };
+            }
+            backend = {
+                ...backend,
+                tun_fault: null,
+                connection: "connected",
+                connection_error: null,
+            };
+            return structuredClone(backend) as never;
+        }
+        if (name === "restart_as_admin") return elevateGate.promise as never;
+        if (name === "select_and_connect")
+            return (await select(args || {})) as never;
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+    expect(screen.getByText("需要管理员权限才能开启本机 TUN")).toBeTruthy();
+
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(
+            screen.getByText(/本机 TUN 需要管理员权限/, {
+                selector: ".inline-error span",
+            }),
+        ).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "帮助与设置" }));
+    expect(
+        screen.getByText(
+            /Windows 可直接点击首页“以管理员身份重启”，授权后即可开启。/,
+        ),
+    ).toBeTruthy();
+    await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "复制诊断摘要" }));
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const summary = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(summary).toContain("Capture: tun");
+    expect(summary).toContain("Elevated: no");
+    expect(summary).toContain("TUN fault: elevation_required");
+    expect(summary).not.toContain("test@example.invalid");
+
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    fireEvent.click(screen.getByRole("button", { name: "以管理员身份重启" }));
+    expect(powerButton().getAttribute("aria-label")).toBe("正在请求授权");
+    expect(powerButton().disabled).toBe(true);
+    expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+            name: "正在请求授权…",
+        }).disabled,
+    ).toBe(true);
+
+    backend = { ...backend, tun_elevated: true, tun_fault: null };
+    await act(async () => elevateGate.resolve(structuredClone(backend)));
+    expect(screen.queryByText("需要管理员权限才能开启本机 TUN")).toBeNull();
+    expect(powerButton().getAttribute("aria-label")).toBe("一键连接");
+
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(powerButton().getAttribute("aria-label")).toBe("断开连接"),
+    );
+});
+
+it("TUN 连接失败后的慢快照不会覆盖较新的家宽连接或回退显示提权条", async () => {
+    const proxyItem = {
+        id: 1,
+        name: "工作家宽",
+        address: "216.36.108.173",
+        port: 20001,
+        status: "active",
+        expires_at: 1_900_000_000,
+        checked_at: 1_800_000_000,
+    };
+    backend = {
+        ...backend,
+        platform: "windows",
+        capture_mode: "tun",
+        tun_elevated: false,
+        tun_fault: null,
+    };
+    let staleSnapshot = deferred<View>();
+    let holdNextSnapshot: "stale" | "fresh" | null = null;
+    let freshSnapshot = deferred<View>();
+    let stalePayload!: View;
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") {
+            if (holdNextSnapshot === "stale") {
+                holdNextSnapshot = null;
+                return (await staleSnapshot.promise) as never;
+            }
+            if (holdNextSnapshot === "fresh") {
+                holdNextSnapshot = null;
+                return (await freshSnapshot.promise) as never;
+            }
+            return structuredClone(backend) as never;
+        }
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "connect") {
+            backend = { ...backend, tun_fault: "elevation_required" };
+            stalePayload = structuredClone(backend);
+            holdNextSnapshot = "stale";
+            throw {
+                code: "TUN_ELEVATION_REQUIRED",
+                message:
+                    "本机 TUN 需要管理员权限。请点击“以管理员身份重启”，允许系统授权后再连接。",
+            };
+        }
+        if (name === "disconnect") {
+            backend = {
+                ...backend,
+                connection: "disconnected",
+                proxy_id: null,
+                proxy_relay: null,
+                proxy_address: null,
+                connection_error: null,
+            };
+            return structuredClone(backend) as never;
+        }
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 1,
+                    items: [proxyItem],
+                    pending: null,
+                } as never;
+            if (action === "detail")
+                return {
+                    ...proxyItem,
+                    credentials: { username: "cp_user", password: "secret" },
+                } as never;
+            if (action === "connect") {
+                backend = {
+                    ...backend,
+                    connection: "connected",
+                    connection_error: null,
+                    proxy_id: 1,
+                    proxy_relay: "香港 01",
+                    proxy_address: "216.36.108.173",
+                };
+                return {} as never;
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+    expect(screen.getByText("需要管理员权限才能开启本机 TUN")).toBeTruthy();
+
+    // 1. Trigger TUN connect failure; its post-failure snapshot stays pending.
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(
+            screen.getByText(/本机 TUN 需要管理员权限/, {
+                selector: ".inline-error span",
+            }),
+        ).toBeTruthy(),
+    );
+
+    // 2. Switch to Residential Proxies and connect proxy #1 while old snapshot is still pending.
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() =>
+        expect(screen.getByRole("button", { name: "断开代理" })).toBeTruthy(),
+    );
+
+    // 3. Return to Home, then let the delayed stale snapshot from TUN failure resolve.
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    await act(async () => {
+        staleSnapshot.resolve(stalePayload);
+    });
+
+    expect(
+        screen.getByText("已连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+    expect(screen.getByText("家宽代理使用系统代理")).toBeTruthy();
+    expect(screen.queryByText("需要管理员权限才能开启本机 TUN")).toBeNull();
+    expect(screen.queryByText(/本机 TUN 需要管理员权限/)).toBeNull();
+
+    // 4. Also verify reverse completion order: stale snapshot finishes (running act finally)
+    // while onConnection's fresh snapshot is still in flight.
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(powerButton().getAttribute("aria-label")).toBe("一键连接"),
+    );
+    staleSnapshot = deferred<View>();
+    freshSnapshot = deferred<View>();
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(
+            screen.getByText(/本机 TUN 需要管理员权限/, {
+                selector: ".inline-error span",
+            }),
+        ).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    holdNextSnapshot = "fresh";
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() => expect(holdNextSnapshot).toBeNull());
+
+    await act(async () => {
+        staleSnapshot.resolve(stalePayload);
+    });
+    await act(async () => {
+        freshSnapshot.resolve(structuredClone(backend));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+    expect(screen.queryByText("需要管理员权限才能开启本机 TUN")).toBeNull();
+});
+
+it("发起家宽 PX-1 连接后切回首页先断开成功，PX-1 迟到返回不会使断开失效且无需等轮询", async () => {
+    const proxyItem = {
+        id: 1,
+        name: "工作家宽",
+        address: "216.36.108.173",
+        port: 20001,
+        status: "active",
+        expires_at: 1_900_000_000,
+        checked_at: 1_800_000_000,
+    };
+    backend = {
+        ...backend,
+        connection: "connected",
+        connection_error: null,
+    };
+    let px1Connect = deferred<Record<string, never>>();
+    let disconnectGate: ReturnType<typeof deferred<View>> | null = null;
+    let snapshotCount = 0;
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") {
+            snapshotCount++;
+            return structuredClone(backend) as never;
+        }
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "connect") {
+            backend = { ...backend, connection: "connected" };
+            return structuredClone(backend) as never;
+        }
+        if (name === "disconnect") {
+            if (disconnectGate) return (await disconnectGate.promise) as never;
+            backend = {
+                ...backend,
+                connection: "disconnected",
+                proxy_id: null,
+                proxy_relay: null,
+                proxy_address: null,
+                connection_error: null,
+            };
+            return structuredClone(backend) as never;
+        }
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 1,
+                    items: [proxyItem],
+                    pending: null,
+                } as never;
+            if (action === "detail")
+                return {
+                    ...proxyItem,
+                    credentials: { username: "cp_user", password: "secret" },
+                } as never;
+            if (action === "connect") {
+                return (await px1Connect.promise) as never;
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+
+    // Case A: Disconnect finishes first, then PX-1 connect resolves late.
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(powerButton().getAttribute("aria-label")).toBe("一键连接"),
+    );
+    expect(
+        screen.getByText("未连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+
+    const snapshotsBeforeStalePx1 = snapshotCount;
+    // Even if backend snapshot would look connected, stale PX-1 must skip snapshot completely.
+    backend = {
+        ...backend,
+        connection: "connected",
+        proxy_id: 1,
+        proxy_relay: "香港 01",
+        proxy_address: "216.36.108.173",
+    };
+    await act(async () => {
+        px1Connect.resolve({});
+    });
+    expect(snapshotCount).toBe(snapshotsBeforeStalePx1);
+    expect(powerButton().getAttribute("aria-label")).toBe("一键连接");
+    expect(
+        screen.getByText("未连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "家宽代理 PX-1" })).toBeNull();
+
+    // Case B: PX-1 connect resolves while Home disconnect is still in flight;
+    // disconnect result must land immediately without waiting for 2s polling.
+    backend = {
+        ...backend,
+        connection: "connected",
+        proxy_id: null,
+        proxy_relay: null,
+        proxy_address: null,
+    };
+    fireEvent.click(powerButton());
+    await waitFor(() =>
+        expect(powerButton().getAttribute("aria-label")).toBe("断开连接"),
+    );
+
+    px1Connect = deferred<Record<string, never>>();
+    disconnectGate = deferred<View>();
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    fireEvent.click(powerButton());
+    expect(powerButton().getAttribute("aria-label")).toBe("正在断开");
+
+    // Stale PX-1 finishes while disconnect RPC is in flight.
+    await act(async () => {
+        px1Connect.resolve({});
+    });
+    backend = {
+        ...backend,
+        connection: "disconnected",
+        proxy_id: null,
+        proxy_relay: null,
+        proxy_address: null,
+    };
+    await act(async () => {
+        disconnectGate!.resolve(structuredClone(backend));
+    });
+    expect(powerButton().getAttribute("aria-label")).toBe("一键连接");
+    expect(
+        screen.getByText("未连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+});
+
+it("连续发起 PX-1、PX-2 连接时 PX-2 先完成立刻更新界面，不被挂起或迟到的 PX-1 阻塞或覆盖", async () => {
+    const items = [
+        {
+            id: 1,
+            name: "一号家宽",
+            address: "216.36.108.173",
+            port: 20001,
+            status: "active",
+            expires_at: 1_900_000_000,
+            checked_at: 1_800_000_000,
+        },
+        {
+            id: 2,
+            name: "二号家宽",
+            address: "198.51.100.88",
+            port: 20002,
+            status: "active",
+            expires_at: 1_900_000_000,
+            checked_at: 1_800_000_000,
+        },
+    ];
+    const px1Gate = deferred<Record<string, never>>();
+    const px2DisconnectGate = deferred<Record<string, never>>();
+    const px2Snapshot = deferred<View>();
+    const px1RetrySnapshot = deferred<View>();
+    let holdPx2Snapshot = true;
+    let holdPx1RetrySnapshot = false;
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") {
+            if (holdPx2Snapshot && backend.proxy_id === 2) {
+                holdPx2Snapshot = false;
+                return (await px2Snapshot.promise) as never;
+            }
+            if (holdPx1RetrySnapshot && backend.proxy_id === 1) {
+                holdPx1RetrySnapshot = false;
+                return (await px1RetrySnapshot.promise) as never;
+            }
+            return structuredClone(backend) as never;
+        }
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            const payload = (args?.payload || {}) as Record<string, unknown>;
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 2,
+                    items,
+                    pending: null,
+                } as never;
+            if (action === "detail") {
+                const found =
+                    items.find((p) => p.id === Number(payload.id)) || items[0];
+                return {
+                    ...found,
+                    credentials: {
+                        username: `cp_user_${found.id}`,
+                        password: "secret",
+                    },
+                } as never;
+            }
+            if (action === "disconnect")
+                return (await px2DisconnectGate.promise) as never;
+            if (action === "connect") {
+                if (Number(payload.id) === 1 && !holdPx1RetrySnapshot)
+                    return (await px1Gate.promise) as never;
+                backend = {
+                    ...backend,
+                    connection: "connected",
+                    connection_error: null,
+                    proxy_id: Number(payload.id),
+                    proxy_relay:
+                        Number(payload.id) === 2 ? "新加坡 01" : "香港 01",
+                    proxy_address:
+                        Number(payload.id) === 2
+                            ? "198.51.100.88"
+                            : "216.36.108.173",
+                };
+                return {} as never;
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+
+    // 1. Initiate PX-1 connection (stays pending).
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 一号家宽");
+    fireEvent.click(screen.getAllByText("管理 →")[0]);
+    await screen.findByText("cp_user_1");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+
+    // 2. Navigate away and back to initiate PX-2 connection while PX-1 is still pending.
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 二号家宽");
+    fireEvent.click(screen.getAllByText("管理 →")[1]);
+    await screen.findByText("cp_user_2");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() => expect(holdPx2Snapshot).toBe(false));
+
+    // 3. PX-2 snapshot resolves while PX-1 is STILL hung -> UI updates immediately to PX-2.
+    const px2View = structuredClone(backend);
+    await act(async () => {
+        px2Snapshot.resolve(px2View);
+    });
+    await waitFor(() =>
+        expect(screen.getByRole("button", { name: "断开代理" })).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-2" })).toBeTruthy();
+    expect(screen.getByText("新加坡 01 → 198.51.100.88")).toBeTruthy();
+    expect(
+        screen.getByText("已连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+
+    // 4. Stale PX-1 finally resolves late -> must not overwrite PX-2 even if backend were mutated.
+    backend = {
+        ...backend,
+        proxy_id: 1,
+        proxy_relay: "香港 01",
+        proxy_address: "216.36.108.173",
+    };
+    await act(async () => {
+        px1Gate.resolve({});
+    });
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-2" })).toBeTruthy();
+    expect(screen.getByText("新加坡 01 → 198.51.100.88")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "家宽代理 PX-1" })).toBeNull();
+
+    // 5. Reverse mid-flight interleaving: an older residential request finishes WHILE a newer
+    // residential connect's snapshot is still in flight -> newer snapshot still lands immediately.
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 二号家宽");
+    fireEvent.click(screen.getAllByText("管理 →")[1]);
+    await screen.findByText("cp_user_2");
+    fireEvent.click(screen.getByRole("button", { name: "断开代理" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 一号家宽");
+    fireEvent.click(screen.getAllByText("管理 →")[0]);
+    await screen.findByText("cp_user_1");
+    holdPx1RetrySnapshot = true;
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() => expect(backend.proxy_id).toBe(1));
+    const px1View = structuredClone(backend);
+
+    // Older PX-2 disconnect resolves while PX-1's post-connect snapshot is still in flight.
+    await act(async () => {
+        px2DisconnectGate.resolve({});
+    });
+    await act(async () => {
+        px1RetrySnapshot.resolve(px1View);
+    });
+    await waitFor(() =>
+        expect(screen.getByRole("button", { name: "断开代理" })).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    expect(screen.getByText("香港 01 → 216.36.108.173")).toBeTruthy();
+});
+
+it("首页 selectNode 发起后切去家宽连接 PX-1 成功，旧 selectNode 迟到报 TUN 权限错不污染首页", async () => {
+    const proxyItem = {
+        id: 1,
+        name: "工作家宽",
+        address: "216.36.108.173",
+        port: 20001,
+        status: "active",
+        expires_at: 1_900_000_000,
+        checked_at: 1_800_000_000,
+    };
+    backend = {
+        ...backend,
+        platform: "windows",
+        capture_mode: "tun",
+        tun_elevated: false,
+        tun_fault: null,
+        connection: "disconnected",
+    };
+    const selectGate = deferred<SelectionResult>();
+    select = () => selectGate.promise;
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") return structuredClone(backend) as never;
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "select_and_connect")
+            return (await select(args || {})) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 1,
+                    items: [proxyItem],
+                    pending: null,
+                } as never;
+            if (action === "detail")
+                return {
+                    ...proxyItem,
+                    credentials: { username: "cp_user", password: "secret" },
+                } as never;
+            if (action === "connect") {
+                backend = {
+                    ...backend,
+                    connection: "connected",
+                    connection_error: null,
+                    proxy_id: 1,
+                    proxy_relay: "香港 01",
+                    proxy_address: "216.36.108.173",
+                };
+                return {} as never;
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+    expect(screen.getByText("需要管理员权限才能开启本机 TUN")).toBeTruthy();
+
+    // 1. Click a node on Home to start selectNode (stays pending).
+    fireEvent.click(nodeButton("美国 02"));
+    expect(calls("select_and_connect")).toHaveLength(1);
+
+    // 2. Switch to Residential Proxies and connect PX-1 while selectNode is in flight.
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() =>
+        expect(screen.getByRole("button", { name: "断开代理" })).toBeTruthy(),
+    );
+
+    // 3. Stale selectNode rejects late with TUN_ELEVATION_REQUIRED.
+    await act(async () => {
+        selectGate.reject(
+            new Error(
+                "本机 TUN 需要管理员权限。请点击“以管理员身份重启”，允许系统授权后再连接。",
+            ),
+        );
+    });
+
+    // 4. Return to Home: PX-1 remains connected and no TUN elevation error or alert appears.
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(
+        screen.getByText("已连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+    expect(powerButton().disabled).toBe(false);
+    expect(screen.getByText("家宽代理使用系统代理")).toBeTruthy();
+    expect(screen.queryByText("需要管理员权限才能开启本机 TUN")).toBeNull();
+    expect(screen.queryByText(/本机 TUN 需要管理员权限/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("首页 selectNode 未返回时切去家宽连上 PX-1，切回首页立即释放占位并可正常断开", async () => {
+    const proxyItem = {
+        id: 1,
+        name: "工作家宽",
+        address: "216.36.108.173",
+        port: 20001,
+        status: "active",
+        expires_at: 1_900_000_000,
+        checked_at: 1_800_000_000,
+    };
+    backend = {
+        ...backend,
+        connection: "connected",
+        connection_error: null,
+    };
+    const selectGate = deferred<SelectionResult>();
+    const disconnectGate = deferred<View>();
+    select = () => selectGate.promise;
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") return structuredClone(backend) as never;
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "select_and_connect")
+            return (await select(args || {})) as never;
+        if (name === "disconnect")
+            return (await disconnectGate.promise) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 1,
+                    items: [proxyItem],
+                    pending: null,
+                } as never;
+            if (action === "detail")
+                return {
+                    ...proxyItem,
+                    credentials: { username: "cp_user", password: "secret" },
+                } as never;
+            if (action === "connect") {
+                backend = {
+                    ...backend,
+                    connection: "connected",
+                    connection_error: null,
+                    proxy_id: 1,
+                    proxy_relay: "香港 01",
+                    proxy_address: "216.36.108.173",
+                };
+                return {} as never;
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+
+    // 1. Start selectNode on Home and keep it pending.
+    fireEvent.click(nodeButton("美国 02"));
+    expect(calls("select_and_connect")).toHaveLength(1);
+    expect(powerButton().getAttribute("aria-label")).toBe("正在切换节点");
+    expect(powerButton().disabled).toBe(true);
+    expect(screen.getByText("正在切换 美国 02…")).toBeTruthy();
+
+    // 2. Switch to Residential Proxies and connect PX-1 while selectNode is still in flight.
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() =>
+        expect(screen.getByRole("button", { name: "断开代理" })).toBeTruthy(),
+    );
+
+    // 3. Return to Home while old selectNode is STILL pending: busy and nodes.pending must already be released.
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+    expect(powerButton().disabled).toBe(false);
+    expect(nodeButton("美国 02").disabled).toBe(false);
+    expect(screen.queryByText("正在切换 美国 02…")).toBeNull();
+
+    // 4. Click disconnect on Home; while disconnect is in flight, let stale selectNode finish.
+    fireEvent.click(powerButton());
+    expect(calls("disconnect")).toHaveLength(1);
+    expect(powerButton().getAttribute("aria-label")).toBe("正在断开");
+    expect(powerButton().disabled).toBe(true);
+
+    await act(async () => {
+        selectGate.resolve({
+            view: {
+                ...backend,
+                connection: "connected",
+                proxy_id: null,
+                proxy_relay: null,
+                proxy_address: null,
+            },
+            nodes: {
+                ...nodeBackend,
+                revision: nodeBackend.revision + 1,
+                routes: [{ ...nodeBackend.routes[0], selected: "美国 02" }],
+            },
+        });
+    });
+
+    // Stale selectNode finally must NOT clear the active disconnect busy/acting state.
+    expect(powerButton().getAttribute("aria-label")).toBe("正在断开");
+    expect(powerButton().disabled).toBe(true);
+
+    // 5. Disconnect finishes and cleanly lands disconnected state.
+    backend = {
+        ...backend,
+        connection: "disconnected",
+        proxy_id: null,
+        proxy_relay: null,
+        proxy_address: null,
+        connection_error: null,
+    };
+    await act(async () => {
+        disconnectGate.resolve(structuredClone(backend));
+    });
+    expect(powerButton().getAttribute("aria-label")).toBe("一键连接");
+    expect(powerButton().disabled).toBe(false);
+    expect(
+        screen.getByText("未连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "家宽代理 PX-1" })).toBeNull();
+});
+
+it("selectNode 失败触发 nodes.refresh 期间家宽连接成功，迟到的 nodes_snapshot 失败不写入旧节点错误", async () => {
+    const proxyItem = {
+        id: 1,
+        name: "工作家宽",
+        address: "216.36.108.173",
+        port: 20001,
+        status: "active",
+        expires_at: 1_900_000_000,
+        checked_at: 1_800_000_000,
+    };
+    const staleRefreshGate = deferred<NodeView>();
+    let holdNodesRefresh = false;
+    let heldRefreshEntered = false;
+    select = async () => {
+        holdNodesRefresh = true;
+        throw new Error("节点连接失败");
+    };
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") return structuredClone(backend) as never;
+        if (name === "nodes_snapshot") {
+            if (holdNodesRefresh) {
+                holdNodesRefresh = false;
+                heldRefreshEntered = true;
+                return (await staleRefreshGate.promise) as never;
+            }
+            return structuredClone(nodeBackend) as never;
+        }
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "select_and_connect")
+            return (await select(args || {})) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 1,
+                    items: [proxyItem],
+                    pending: null,
+                } as never;
+            if (action === "detail")
+                return {
+                    ...proxyItem,
+                    credentials: { username: "cp_user", password: "secret" },
+                } as never;
+            if (action === "connect") {
+                backend = {
+                    ...backend,
+                    connection: "connected",
+                    connection_error: null,
+                    proxy_id: 1,
+                    proxy_relay: "香港 01",
+                    proxy_address: "216.36.108.173",
+                };
+                return {} as never;
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+
+    // 1. Trigger selectNode failure so it enters nodes.refresh() and hangs there.
+    fireEvent.click(nodeButton("美国 02"));
+    await waitFor(() => expect(heldRefreshEntered).toBe(true));
+
+    // 2. Connect Residential Proxy PX-1 while stale nodes.refresh() is still in flight.
+    fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    await screen.findByText("🇺🇸 工作家宽");
+    fireEvent.click(screen.getByText("管理 →"));
+    await screen.findByText("cp_user");
+    fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    await waitFor(() =>
+        expect(screen.getByRole("button", { name: "断开代理" })).toBeTruthy(),
+    );
+
+    // 3. Stale nodes_snapshot rejects late.
+    await act(async () => {
+        staleRefreshGate.reject(new Error("旧节点快照刷新失败"));
+    });
+
+    // 4. Return to Home: no stale node error appears.
+    fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    expect(screen.getByRole("heading", { name: "家宽代理 PX-1" })).toBeTruthy();
+    expect(
+        screen.getByText("已连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("旧节点快照刷新失败")).toBeNull();
+    expect(screen.queryByText("节点连接失败")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("已连接状态下切换家宽失败时立刻对账 snapshot，切回首页立即看到未连接而无需等 2 秒轮询", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const proxyItem = {
+        id: 1,
+        name: "工作家宽",
+        address: "216.36.108.173",
+        port: 20001,
+        status: "active",
+        expires_at: 1_900_000_000,
+        checked_at: 1_800_000_000,
+    };
+    backend = {
+        ...backend,
+        connection: "connected",
+        connection_error: null,
+    };
+
+    invoke.mockImplementation(async (name, args) => {
+        if (name === "snapshot") return structuredClone(backend) as never;
+        if (name === "nodes_snapshot")
+            return structuredClone(nodeBackend) as never;
+        if (name === "routing_snapshot")
+            return structuredClone(routingBackend) as never;
+        if (name === "store_request" || name === "fetch_notices")
+            return (
+                name === "fetch_notices"
+                    ? { items: [], total: 0, page: 1, page_size: 10 }
+                    : []
+            ) as never;
+        if (name === "update_snapshot")
+            return {
+                phase: "current",
+                last_checked: 1_800_000_000,
+                release: null,
+                prompt: false,
+                downloaded: 0,
+                total: null,
+                error: null,
+                manual_install: false,
+            } as never;
+        if (name === "residential_request") {
+            const action = String(args?.action);
+            if (action === "index")
+                return {
+                    price: 3900,
+                    available: 1,
+                    items: [proxyItem],
+                    pending: null,
+                } as never;
+            if (action === "detail")
+                return {
+                    ...proxyItem,
+                    credentials: { username: "cp_user", password: "secret" },
+                } as never;
+            if (action === "connect") {
+                // Native residential_request("connect") closes old core before exit check fails.
+                backend = {
+                    ...backend,
+                    connection: "disconnected",
+                    proxy_id: null,
+                    proxy_relay: null,
+                    proxy_address: null,
+                    connection_error: null,
+                };
+                throw new Error("家宽出口检测失败");
+            }
+        }
+        throw new Error(`Unexpected command: ${name}`);
+    });
+
+    await mount();
+    expect(
+        screen.getByText("已连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("断开连接");
+
+    await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "家宽代理" }));
+    });
+    expect(screen.getByText("🇺🇸 工作家宽")).toBeTruthy();
+    await act(async () => {
+        fireEvent.click(screen.getByText("管理 →"));
+    });
+    expect(screen.getByText("cp_user")).toBeTruthy();
+
+    const snapshotsBeforeFail = calls("snapshot").length;
+    await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "连接此代理" }));
+    });
+    expect(screen.getByRole("alert").textContent).toBe("家宽出口检测失败");
+    expect(calls("snapshot").length).toBe(snapshotsBeforeFail + 1);
+
+    // Without advancing the 2-second polling timer, Home already reflects disconnected state.
+    await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    });
+    expect(
+        screen.getByText("未连接", { selector: ".connection-state" }),
+    ).toBeTruthy();
+    expect(powerButton().getAttribute("aria-label")).toBe("一键连接");
+});

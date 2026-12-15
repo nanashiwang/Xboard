@@ -344,3 +344,49 @@ it("断开时可选择本机 TUN，连接期间锁定接管方式，家宽显示
     expect(tun().getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByText("家宽代理使用系统代理")).toBeTruthy();
 });
+
+it("Windows 未提权选择本机 TUN 时展示紧凑提权条，其余场景隐藏", () => {
+    const { props, onAction, rerender } = setup({
+        platform: "windows",
+        connection: "disconnected",
+        capture_mode: "tun",
+        tun_elevated: false,
+    });
+    expect(screen.getByText("需要管理员权限才能开启本机 TUN")).toBeTruthy();
+    expect(
+        document
+            .querySelector(".home-center")
+            ?.classList.contains("has-elevation"),
+    ).toBe(true);
+    const elevate = screen.getByRole("button", {
+        name: "以管理员身份重启",
+    }) as HTMLButtonElement;
+    expect(elevate.disabled).toBe(false);
+    fireEvent.click(elevate);
+    expect(onAction).toHaveBeenCalledWith("restart_as_admin");
+
+    rerender(<Home {...props} busy="restart_as_admin" />);
+    const pendingElevate = screen.getByRole("button", {
+        name: "正在请求授权…",
+    }) as HTMLButtonElement;
+    expect(pendingElevate.disabled).toBe(true);
+
+    for (const override of [
+        { tun_elevated: true },
+        { capture_mode: "system" as const },
+        { tun_elevated: null },
+        { connection: "connected" as const },
+        { proxy_id: 9 },
+    ]) {
+        rerender(<Home {...props} view={{ ...props.view, ...override }} />);
+        expect(screen.queryByText("需要管理员权限才能开启本机 TUN")).toBeNull();
+        expect(
+            screen.queryByRole("button", { name: "以管理员身份重启" }),
+        ).toBeNull();
+        expect(
+            document
+                .querySelector(".home-center")
+                ?.classList.contains("has-elevation"),
+        ).toBe(false);
+    }
+});

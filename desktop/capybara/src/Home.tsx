@@ -57,7 +57,10 @@ function NodeSymbol({ name }: { name: string }) {
 }
 type Props = {
     view: View;
-    nodes: Omit<ReturnType<typeof useNodes>, "refresh">;
+    nodes: Omit<
+        ReturnType<typeof useNodes>,
+        "refresh" | "clearError" | "clearPending"
+    >;
     routing?: RoutingState;
     busy: string;
     eligible: boolean;
@@ -139,11 +142,22 @@ export default function Home({
         : busy === "connect" || busy === "select_and_connect"
           ? "正在连接"
           : "未连接";
+    const needsElevation =
+        !residential &&
+        !connected &&
+        capture === "tun" &&
+        view.tun_elevated === false;
     return (
         <div className="scenic-home">
             {notice && <div className="home-notice">{notice}</div>}
             <div className="home-layout">
-                <div className="home-center">
+                <div
+                    className={
+                        needsElevation
+                            ? "home-center has-elevation"
+                            : "home-center"
+                    }
+                >
                     <section className="journey-hero" aria-label="我的连接">
                         <img
                             className="journey-art"
@@ -300,6 +314,40 @@ export default function Home({
                                 ))}
                             </div>
                         </div>
+                        {needsElevation && (
+                            <div className="capture-elevation">
+                                <span className="capture-elevation-copy">
+                                    <ShieldCheck size={15} aria-hidden="true" />
+                                    <span>需要管理员权限才能开启本机 TUN</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    className="capture-elevate-button"
+                                    disabled={
+                                        !!busy ||
+                                        !!nodes.pending ||
+                                        subscriptionBusy ||
+                                        !!routing?.busy
+                                    }
+                                    onClick={() =>
+                                        void onAction("restart_as_admin")
+                                    }
+                                >
+                                    {busy === "restart_as_admin" ? (
+                                        <>
+                                            <LoaderCircle
+                                                size={14}
+                                                className="spin"
+                                                aria-hidden="true"
+                                            />
+                                            正在请求授权…
+                                        </>
+                                    ) : (
+                                        "以管理员身份重启"
+                                    )}
+                                </button>
+                            </div>
+                        )}
                     </section>
                     {routing && (
                         <Routing

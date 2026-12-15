@@ -125,6 +125,7 @@ pub async fn residential_request(
             Ok(Value::Null)
         }
         "connect" => {
+            rt.ensure_not_exiting()?;
             if rt.installing.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(Fault::local("正在更新，请稍候"));
             }
@@ -175,6 +176,7 @@ pub async fn residential_request(
             rt.view.proxy_id = Some(id);
             rt.view.connection = "connected".into();
             rt.view.connection_error = None;
+            rt.view.tun_fault = None;
             Ok(Value::Null)
         }
         _ => Err(Fault::local("不支持的代理操作")),

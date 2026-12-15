@@ -238,7 +238,7 @@ impl Nodes {
             self.view.subscription_synced_at = None;
         }
         self.changed();
-        error.map_or(Ok(()), |e| Err(e.into()))
+        error.map_or(Ok(()), Err)
     }
     pub async fn select_route(&mut self, group: String, name: String) -> Result<NodeView, Fault> {
         if !self

@@ -130,4 +130,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--serve-node"]:
+        # Rust owns the production engine. This process only answers SOCKS5 on loopback.
+        with socketserver.ThreadingTCPServer((LOCAL, 0), SelectedNode) as node:
+            node.daemon_threads = True
+            threading.Thread(target=node.serve_forever, daemon=True).start()
+            print(json.dumps({"port": node.server_address[1], "token": list(TOKEN)}), flush=True)
+            sys.stdin.buffer.read(1)
+    else:
+        main()

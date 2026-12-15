@@ -1,15 +1,25 @@
+mod worker;
 use crate::{
-    account, private_write, proxy,
+    account::{self, Fault},
+    private_write,
     routing::{RoutingMode, RoutingSettings},
+    tun::TunFaultKind,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::{
-    io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    time::{Duration, Instant},
+    io::Write,
+    process::{Child, Stdio},
+    time::Instant,
 };
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+pub use worker::worker_main;
+use worker::WorkerHandle;
 #[derive(Serialize, Deserialize)]
 struct Launch {
     dir: PathBuf,
@@ -27,8 +37,7 @@ pub struct Route {
 }
 pub struct Engine {
     pub tun: bool,
-    worker: Child,
-    input: ChildStdin,
+    worker: WorkerHandle,
     control: Controller,
     content: String,
     settings: RoutingSettings,
@@ -40,6 +49,7 @@ pub struct Controller {
     secret: String,
 }
 struct ExpectedConfig {
+    require_tun: bool,
     mode: String,
     port: u16,
     targets: Vec<String>,
@@ -90,6 +100,7 @@ impl ExpectedConfig {
             .ok_or("内核启动规则无效")?
             .len();
         Ok(Self {
+            require_tun: config["tun"]["enable"].as_bool() == Some(true),
             mode,
             port,
             targets,
@@ -100,6 +111,7 @@ impl ExpectedConfig {
     fn matches(&self, general: &Value, proxies: &Value, rules: &Value) -> bool {
         let map = &proxies["proxies"];
         general["mode"].as_str() == Some(self.mode.as_str())
+            && (!self.require_tun || general["tun"]["enable"].as_bool() == Some(true))
             && general["mixed-port"].as_u64() == Some(u64::from(self.port))
             && self.targets.iter().all(|name| map[name].is_object())
             && map["GLOBAL"]["type"] == "Selector"
@@ -132,7 +144,8 @@ fn port() -> Result<u16, String> {
         .map(|a| a.port())
         .map_err(|_| "无法分配本地连接端口".into())
 }
-pub fn sanitize(content: &str, port: u16, api: u16, secret: &str) -> Result<String, String> {
+#[cfg(test)]
+fn sanitize(content: &str, port: u16, api: u16, secret: &str) -> Result<String, String> {
     sanitize_routing(content, port, api, secret, &RoutingSettings::default())
 }
 pub fn routing_targets(content: &str) -> Result<Vec<String>, String> {
@@ -283,7 +296,7 @@ fn runtime_config(
         ("allow-lan", json!(false)),
         ("bind-address", json!("127.0.0.1")),
         ("mode", json!(core_mode(settings.mode))),
-        ("log-level", json!("silent")),
+        ("log-level", json!(if tun { "error" } else { "silent" })),
         ("external-controller", json!(format!("127.0.0.1:{api}"))),
         ("secret", json!(secret)),
         ("tun", json!({"enable":false})),
@@ -368,7 +381,9 @@ impl Engine {
         content: &str,
         settings: &RoutingSettings,
     ) -> Result<Self, String> {
-        Self::start_selected(dir, binary, content, settings, false, &[]).await
+        Self::start_selected(dir, binary, content, settings, false, &[])
+            .await
+            .map_err(|error| error.message)
     }
     pub async fn start_selected(
         dir: &Path,
@@ -377,7 +392,7 @@ impl Engine {
         settings: &RoutingSettings,
         tun: bool,
         selection: &[Route],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Fault> {
         let port = port()?;
         let api = port_fn(port)?;
         let secret = uuid::Uuid::new_v4().to_string();
@@ -392,60 +407,29 @@ impl Engine {
             api,
             secret: secret.clone(),
         };
-        let mut worker = cmd(std::env::current_exe().map_err(|_| "无法定位桌面程序")?)
-            .arg("--capybara-engine")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "无法启动连接管理进程")?;
-        let mut input = worker.stdin.take().ok_or("无法连接管理进程")?;
-        if writeln!(
-            input,
-            "{}",
-            serde_json::to_string(&launch).map_err(|_| "无法初始化连接")?
-        )
-        .is_err()
-        {
-            let _ = worker.kill();
-            return Err("无法初始化连接进程".into());
+        let (mut worker, stdout) = WorkerHandle::spawn(&launch).inspect_err(|_| {
+            let _ = std::fs::remove_file(dir.join("runtime.yaml"));
+        })?;
+        let result = tauri::async_runtime::spawn_blocking(move || worker::read_ready(stdout))
+            .await
+            .map_err(|_| Fault::local("连接进程异常"))
+            .and_then(|reply| reply);
+        if let Err(error) = result {
+            let _ = worker.stop();
+            return Err(error);
         }
-        let stdout = worker.stdout.take().ok_or("无法读取连接状态")?;
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            let mut line = String::new();
-            BufReader::new(stdout)
-                .read_line(&mut line)
-                .map_err(|_| "无法读取内核状态")?;
-            serde_json::from_str::<Value>(&line)
-                .map_err(|_| "内核启动失败，请检查系统代理权限或防火墙")
-        })
-        .await
-        .map_err(|_| "连接进程异常")?;
-        match result {
-            Ok(value) if value["ready"] == true => {
-                let mut engine = Self {
-                    tun,
-                    worker,
-                    input,
-                    control: Controller { port, api, secret },
-                    content: content.to_owned(),
-                    settings: settings.clone(),
-                };
-                if let Err(error) = engine.control.confirm_routing(content, settings).await {
-                    let _ = engine.stop();
-                    return Err(error);
-                }
-                Ok(engine)
-            }
-            other => {
-                let _ = writeln!(input, "stop");
-                let _ = worker.wait();
-                Err(other
-                    .ok()
-                    .and_then(|v| v["error"].as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "内核启动失败，请检查网络和系统代理权限".into()))
-            }
+        let mut engine = Self {
+            tun,
+            worker,
+            control: Controller { port, api, secret },
+            content: content.to_owned(),
+            settings: settings.clone(),
+        };
+        if let Err(error) = engine.control.confirm_routing(content, settings).await {
+            let _ = engine.stop();
+            return Err(error.into());
         }
+        Ok(engine)
     }
     pub async fn checkpoint(&self) -> Result<(String, RoutingSettings, Vec<Route>), String> {
         Ok((
@@ -522,16 +506,10 @@ impl Engine {
         self.settings.global_target = Some(target);
     }
     pub fn alive(&mut self) -> bool {
-        matches!(self.worker.try_wait(), Ok(None))
+        self.worker.alive()
     }
     pub fn stop(&mut self) -> Result<(), String> {
-        let _ = writeln!(self.input, "stop");
-        let status = self.worker.wait().map_err(|_| "无法停止连接进程")?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("连接已停止，但代理恢复未完成，请重启应用修复".into())
-        }
+        self.worker.stop()
     }
 }
 impl Controller {
@@ -540,68 +518,88 @@ impl Controller {
         expected: &ExpectedConfig,
         timeout: Duration,
         mut check_lifecycle: F,
-    ) -> Result<(), String>
+    ) -> Result<(), Fault>
     where
-        F: FnMut() -> Result<(), String>,
+        F: FnMut() -> Result<(), Fault>,
     {
         let client = account::http()?;
-        let started = Instant::now();
-        loop {
-            check_lifecycle()?;
-            let remaining = timeout
-                .checked_sub(started.elapsed())
-                .filter(|remaining| !remaining.is_zero())
-                .ok_or("内核配置加载超时，请检查线路配置或安全软件")?;
-            // The controller starts before Mihomo installs proxies, rules and listeners. A version
-            // response cannot prove readiness. Check the complete startup contract with a deadline.
-            let result = tokio::time::timeout(remaining.min(Duration::from_millis(800)), async {
-                let mut data = Vec::new();
-                for path in ["/configs", "/proxies", "/rules"] {
-                    let response = match client
-                        .get(format!("http://127.0.0.1:{}{path}", self.api))
-                        .bearer_auth(&self.secret)
-                        .send()
-                        .await
-                    {
-                        Ok(response) => response,
-                        Err(_) => return Ok(false),
-                    };
-                    if matches!(
-                        response.status(),
-                        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-                    ) {
-                        return Err("本地连接组件鉴权失败，请重新启动客户端".to_owned());
-                    }
-                    if !response.status().is_success() {
-                        return Ok(false);
-                    }
-                    let value = match response.json::<Value>().await {
-                        Ok(value) => value,
-                        Err(_) => return Ok(false),
-                    };
-                    data.push(value);
-                }
-                if !expected.matches(&data[0], &data[1], &data[2]) {
-                    return Ok(false);
-                }
-                // GetPorts normally reflects an active listener; also reject a socket closed after
-                // a partial listener setup failure. This probe does not change the system proxy.
-                Ok(
-                    tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, expected.port))
-                        .await
-                        .is_ok(),
+        let period = Duration::from_millis(200);
+        let poll = async {
+            loop {
+                if let Ok(result) = tokio::time::timeout(
+                    Duration::from_millis(800),
+                    self.probe_ready(&client, expected),
                 )
-            })
-            .await;
-            if let Ok(result) = result {
-                if result? {
+                .await
+                {
+                    if result? {
+                        return Ok(());
+                    }
+                }
+                tokio::time::sleep(period).await;
+            }
+        };
+        let deadline = tokio::time::timeout(timeout, poll);
+        tokio::pin!(deadline);
+        // A slow HTTP body must not delay a stop request or a classified listener error.
+        let mut ticks = tokio::time::interval(period);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = ticks.tick() => check_lifecycle()?,
+                result = &mut deadline => {
                     check_lifecycle()?;
-                    return Ok(());
+                    return result.unwrap_or_else(|_| Err(if expected.require_tun {
+                        TunFaultKind::StartupTimeout.fault()
+                    } else {
+                        Fault::local("内核配置加载超时，请检查线路配置或安全软件")
+                    }));
                 }
             }
-            let remaining = timeout.saturating_sub(started.elapsed());
-            tokio::time::sleep(remaining.min(Duration::from_millis(200))).await;
         }
+    }
+    async fn probe_ready(
+        &self,
+        client: &reqwest::Client,
+        expected: &ExpectedConfig,
+    ) -> Result<bool, String> {
+        let mut data = Vec::new();
+        for path in ["/configs", "/proxies", "/rules"] {
+            let response = match client
+                .get(format!("http://127.0.0.1:{}{path}", self.api))
+                .bearer_auth(&self.secret)
+                .send()
+                .await
+            {
+                Ok(response) => response,
+                Err(_) => return Ok(false),
+            };
+            if matches!(
+                response.status(),
+                reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+            ) {
+                return Err("本地连接组件鉴权失败，请重新启动客户端".to_owned());
+            }
+            if !response.status().is_success() {
+                return Ok(false);
+            }
+            let value = match response.json::<Value>().await {
+                Ok(value) => value,
+                Err(_) => return Ok(false),
+            };
+            data.push(value);
+        }
+        if !expected.matches(&data[0], &data[1], &data[2]) {
+            return Ok(false);
+        }
+        // GetPorts normally reflects an active listener; also reject a socket closed after
+        // a partial listener setup failure. This probe does not change the system proxy.
+        Ok(
+            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, expected.port))
+                .await
+                .is_ok(),
+        )
     }
     async fn call(
         &self,
@@ -953,153 +951,22 @@ fn port_fn(other: u16) -> Result<u16, String> {
     }
     Err("无法分配内核端口".into())
 }
-impl Drop for Engine {
-    fn drop(&mut self) {
-        let _ = writeln!(self.input, "stop");
-    }
-}
-
-pub fn worker_main() -> i32 {
-    let mut stdin = BufReader::new(std::io::stdin());
-    let mut line = String::new();
-    if stdin.read_line(&mut line).is_err() {
-        return 1;
-    }
-    let launch: Launch = match serde_json::from_str(&line) {
-        Ok(v) => v,
-        Err(_) => return 1,
-    };
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(r) => r,
-        Err(_) => return 1,
-    };
-    let expected = match std::fs::read_to_string(launch.dir.join("runtime.yaml"))
-        .map_err(|_| "无法读取内核启动配置".to_owned())
-        .and_then(|config| ExpectedConfig::from_yaml(&config))
-    {
-        Ok(expected) => expected,
-        Err(error) => {
-            println!("{}", json!({"error":error}));
-            return 1;
-        }
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = if launch.tun {
-        let mut wrapper = cmd("/usr/bin/ruby");
-        wrapper
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .args(["--disable-gems", "-e", include_str!("tun-macos.rb"), "--"])
-            .arg(&launch.binary);
-        wrapper
-    } else {
-        cmd(&launch.binary)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let mut command = cmd(&launch.binary);
-    let mut core = match command
-        .arg("-d")
-        .arg(&launch.dir)
-        .arg("-f")
-        .arg(launch.dir.join("runtime.yaml"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => {
-            println!(
-                "{}",
-                json!({"error":"未找到代理内核，请重新安装完整客户端"})
-            );
-            return 1;
-        }
-    };
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        let _ = stdin.read_line(&mut line);
-        let _ = tx.send(());
-    });
-    let controller = Controller {
-        port: launch.port,
-        api: launch.api,
-        secret: launch.secret.clone(),
-    };
-    let startup_seconds = if cfg!(target_os = "macos") && launch.tun {
-        150
-    } else {
-        35
-    };
-    let ready = runtime.block_on(controller.wait_ready(
-        &expected,
-        Duration::from_secs(startup_seconds),
-        || {
-            if rx.try_recv().is_ok() {
-                return Err("连接已取消".to_string());
-            }
-            if !matches!(core.try_wait(), Ok(None)) {
-                return Err(if launch.tun {
-                    crate::tun::permission_hint()
-                } else {
-                    "内核未能加载配置，请检查线路配置或重新连接"
-                }
-                .into());
-            }
-            Ok(())
-        },
-    ));
-    let ready = ready.and_then(|()| {
-        if launch.tun {
-            runtime.block_on(controller.verify_tun(true))
-        } else {
-            Ok(())
-        }
-    });
-    let stop_core = |core: &mut Child| {
-        if launch.tun && matches!(core.try_wait(), Ok(None)) {
-            let _ = runtime.block_on(controller.call(
-                reqwest::Method::PATCH,
-                "/configs",
-                Some(json!({"tun":{"enable":false}})),
-            ));
-        }
-        let _ = core.kill();
-        let _ = core.wait();
-    };
-    if let Err(error) = ready {
-        stop_core(&mut core);
-        let recovery = proxy::recover(&launch.dir);
-        println!(
-            "{}",
-            json!({"error":if recovery.is_err(){"代理恢复失败，请重启应用修复".to_owned()}else{error}})
-        );
-        let _ = std::fs::remove_file(launch.dir.join("runtime.yaml"));
-        return 1;
-    }
-    println!("{}", json!({"ready":true}));
-    let _ = std::io::stdout().flush();
-    loop {
-        if rx.recv_timeout(Duration::from_millis(500)).is_ok()
-            || !matches!(core.try_wait(), Ok(None))
-        {
-            break;
-        }
-    }
-    let recovery = proxy::recover(&launch.dir);
-    stop_core(&mut core);
-    let _ = std::fs::remove_file(launch.dir.join("runtime.yaml"));
-    if recovery.is_ok() {
-        0
-    } else {
-        1
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) struct TempDir(pub(super) PathBuf);
+    impl TempDir {
+        pub(super) fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("capybara-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
     pub(super) struct ReadinessServer {
         pub(super) api: u16,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1220,8 +1087,9 @@ mod tests {
             thread: Some(thread),
         }
     }
+    const STARTUP_SOURCE: &str = "proxies: [{name: one, type: direct}]\nproxy-groups: [{name: group, type: select, proxies: [one]}]\nrules: ['MATCH,group']";
     fn startup_fixture(port: u16) -> (ExpectedConfig, Value, Value, Value) {
-        let config = sanitize("proxies: [{name: one, type: direct}]\nproxy-groups: [{name: group, type: select, proxies: [one]}]\nrules: ['MATCH,group']", port, 19091, "private").unwrap();
+        let config = sanitize(STARTUP_SOURCE, port, 19091, "private").unwrap();
         let expected = ExpectedConfig::from_yaml(&config).unwrap();
         let rules = json!({"rules": vec![json!({}); expected.rule_count]});
         (
@@ -1373,6 +1241,118 @@ mod tests {
         server.finish().unwrap();
     }
     #[tokio::test]
+    async fn tun_startup_waits_until_tun_enable_becomes_true() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mixed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = mixed.local_addr().unwrap().port();
+        let (_, general, proxies, rules) = startup_fixture(port);
+        let expected = ExpectedConfig::from_yaml(
+            &runtime_config(
+                STARTUP_SOURCE,
+                port,
+                19091,
+                "private",
+                &RoutingSettings::default(),
+                true,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(expected.require_tun);
+        let delay = Duration::from_millis(1300);
+        let start = Instant::now();
+        let inactive_requests = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = inactive_requests.clone();
+        let server = readiness_server(move |path, _| {
+            (
+                200,
+                match path {
+                    "/configs" => {
+                        let mut response = general.clone();
+                        let enabled = start.elapsed() >= delay;
+                        if !enabled {
+                            counter.fetch_add(1, Ordering::Relaxed);
+                        }
+                        response["tun"] = json!({"enable":enabled});
+                        response
+                    }
+                    "/proxies" => proxies.clone(),
+                    "/rules" => rules.clone(),
+                    "/proxies/GLOBAL" => json!({}),
+                    _ => panic!("unexpected controller endpoint"),
+                },
+            )
+        });
+        let controller = Controller {
+            port,
+            api: server.api,
+            secret: "private".into(),
+        };
+        controller
+            .wait_ready(&expected, Duration::from_secs(5), || Ok(()))
+            .await
+            .unwrap();
+        assert!(start.elapsed() >= delay && inactive_requests.load(Ordering::Relaxed) > 0);
+        controller.verify_tun(true).await.unwrap();
+        controller
+            .confirm_routing(STARTUP_SOURCE, &RoutingSettings::default())
+            .await
+            .unwrap();
+        server.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn tun_readiness_timeout_and_stalled_controller_keep_distinct_faults() {
+        use std::sync::{Arc, OnceLock};
+        let mixed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = mixed.local_addr().unwrap().port();
+        let config = runtime_config(
+            STARTUP_SOURCE,
+            port,
+            19091,
+            "private",
+            &RoutingSettings::default(),
+            true,
+        )
+        .unwrap();
+        let expected = ExpectedConfig::from_yaml(&config).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let controller = Controller {
+            port,
+            api: listener.local_addr().unwrap().port(),
+            secret: "private".into(),
+        };
+        let accepted = Arc::new(OnceLock::new());
+        let signal = accepted.clone();
+        let stalled = tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            signal.set(Instant::now()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let fault = controller
+            .wait_ready(&expected, Duration::from_secs(3), || {
+                if accepted.get().is_some() {
+                    Err(TunFaultKind::PermissionDenied.fault())
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(fault.code, TunFaultKind::PermissionDenied.code());
+        assert!(
+            accepted.get().unwrap().elapsed() < Duration::from_millis(750),
+            "lifecycle check waited for the HTTP deadline"
+        );
+        let timeout = controller
+            .wait_ready(&expected, Duration::from_millis(75), || Ok(()))
+            .await
+            .unwrap_err();
+        assert_eq!(timeout.code, TunFaultKind::StartupTimeout.code());
+        stalled.abort();
+    }
+
+    #[tokio::test]
     async fn startup_rejects_auth_failure_closed_listener_timeout_and_cancellation() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let (expected, general, proxies, rules) =
@@ -1387,6 +1367,7 @@ mod tests {
             .wait_ready(&expected, Duration::from_secs(10), || Ok(()))
             .await
             .unwrap_err()
+            .message
             .contains("鉴权"));
         denied.finish().unwrap();
         let ready_but_closed = readiness_server(move |path, _| {
@@ -1408,6 +1389,7 @@ mod tests {
             .wait_ready(&expected, Duration::from_millis(250), || Ok(()))
             .await
             .unwrap_err()
+            .message
             .contains("超时"));
         assert_eq!(
             controller
@@ -1415,7 +1397,8 @@ mod tests {
                     "连接已取消".into()
                 ))
                 .await
-                .unwrap_err(),
+                .unwrap_err()
+                .message,
             "连接已取消"
         );
         ready_but_closed.finish().unwrap();
@@ -1444,6 +1427,7 @@ mod tests {
             let config = runtime_config(raw, 1000, 1001, "s", &settings, active).unwrap();
             let doc: serde_yaml::Value = serde_yaml::from_str(&config).unwrap();
             assert_eq!(doc["tun"]["enable"], active);
+            assert_eq!(doc["log-level"], if active { "error" } else { "silent" });
             assert_ne!(doc["tun"]["file-descriptor"].as_i64(), Some(99));
             assert!(doc["tun"]["auto-redirect"].is_null());
             assert!(doc["dns"]["listen"].is_null());
@@ -1542,6 +1526,7 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) mod integration {
+    use super::tests::TempDir;
     use super::*;
     #[test]
     fn mode_selection_resolves_groups_without_overwriting_unrelated_choices() {
@@ -1671,6 +1656,7 @@ pub(crate) mod integration {
             .unwrap();
         (core, controller)
     }
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires a disposable host with TUN privileges"]
     fn native_tun_transports() {
@@ -1691,6 +1677,96 @@ pub(crate) mod integration {
             .unwrap();
         serde_json::to_writer(test.stdin.take().unwrap(), &parsed).unwrap();
         assert!(test.wait().unwrap().success());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    #[ignore = "requires a disposable host with TUN privileges"]
+    async fn native_tun_transports() {
+        use std::{
+            io::{BufRead, BufReader, Read},
+            net::{SocketAddr, TcpStream, UdpSocket},
+        };
+        struct Node(Child);
+        impl Drop for Node {
+            fn drop(&mut self) {
+                drop(self.0.stdin.take());
+                let _ = self.0.wait();
+            }
+        }
+        struct ActiveTun(Option<Engine>);
+        impl Drop for ActiveTun {
+            fn drop(&mut self) {
+                if let Some(engine) = &mut self.0 {
+                    let _ = engine.stop();
+                }
+            }
+        }
+        #[derive(Deserialize)]
+        struct Fixture {
+            port: u16,
+            token: [u8; 16],
+        }
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = TempDir::new();
+        let mut node = Node(
+            cmd(if cfg!(windows) { "python" } else { "python3" })
+                .arg(root.join("../scripts/check-tun.py"))
+                .arg("--serve-node")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut line = String::new();
+        BufReader::new(node.0.stdout.take().unwrap().take(1024))
+            .read_line(&mut line)
+            .unwrap();
+        let fixture: Fixture = serde_json::from_str(&line).unwrap();
+        let raw = format!("proxies: [{{name: fixture, type: socks5, server: 127.0.0.1, port: {}, udp: true}}]\nproxy-groups: []\nrules: ['IP-CIDR,198.51.100.0/24,fixture,no-resolve', 'MATCH,DIRECT']", fixture.port);
+        let binary = root.join("binaries").join(format!(
+            "mihomo-{}{}",
+            crate::host_target(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let mut active = ActiveTun(Some(
+            Engine::start_selected(&dir.0, binary, &raw, &RoutingSettings::default(), true, &[])
+                .await
+                .unwrap(),
+        ));
+        let target: SocketAddr = ([198, 51, 100, 39], 23456).into();
+        let timeout = Duration::from_secs(8);
+        {
+            let mut socket = TcpStream::connect_timeout(&target, timeout).unwrap();
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            socket.set_write_timeout(Some(timeout)).unwrap();
+            socket.write_all(&fixture.token).unwrap();
+            let mut reply = [0; 17];
+            socket.read_exact(&mut reply).unwrap();
+            assert_eq!(
+                (&reply[..1], &reply[1..]),
+                (b"T".as_slice(), fixture.token.as_slice())
+            );
+        }
+        {
+            let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            socket.set_write_timeout(Some(timeout)).unwrap();
+            socket.send_to(&fixture.token, target).unwrap();
+            let mut reply = [0; 64];
+            let (n, peer) = socket.recv_from(&mut reply).unwrap();
+            assert_eq!((n, peer), (17, target));
+            assert_eq!(
+                (&reply[..1], &reply[1..n]),
+                (b"U".as_slice(), fixture.token.as_slice())
+            );
+        }
+        active.0.as_mut().unwrap().stop().unwrap();
+        active.0.take();
+        assert!(!dir.0.join("runtime.yaml").exists());
+        #[cfg(target_os = "linux")]
+        assert!(!Path::new("/sys/class/net/Capybara").exists());
     }
     #[tokio::test]
     async fn bundled_core_routes_private_domains_locally_and_public_global_to_selected_proxy() {
@@ -1843,54 +1919,26 @@ pub(crate) mod integration {
             binary.exists(),
             "Run npm run core:prepare before native tests"
         );
-        let dir = std::env::temp_dir().join(format!("capybara-core-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new();
         std::fs::copy(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/geoip.metadb"),
-            dir.join("geoip.metadb"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/geoip.metadb"),
+            dir.0.join("geoip.metadb"),
         )
         .unwrap();
-        let port = port().unwrap();
-        let api = port_fn(port).unwrap();
-        let secret = uuid::Uuid::new_v4().to_string();
         let raw="proxies: [{name: 测试线路, type: direct}]\nproxy-groups: [{name: 卡皮巴拉, type: select, proxies: [测试线路]}]\nrules: ['GEOIP,CN,DIRECT', 'MATCH,卡皮巴拉']\n";
-        let config = sanitize(raw, port, api, &secret).unwrap();
-        private_write(&dir.join("config.yaml"), config.as_bytes()).unwrap();
-        let mut core = Running(
-            cmd(binary)
-                .args([
-                    "-d",
-                    dir.to_str().unwrap(),
-                    "-f",
-                    dir.join("config.yaml").to_str().unwrap(),
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap(),
-            dir,
-        );
-        let client = account::http().unwrap();
-        let base = format!("http://127.0.0.1:{api}");
-        let controller = Controller {
-            port,
-            api,
-            secret: secret.clone(),
-        };
-        controller
-            .wait_ready(
-                &ExpectedConfig::from_yaml(&config).unwrap(),
-                Duration::from_secs(35),
-                || {
-                    if matches!(core.0.try_wait(), Ok(None)) {
-                        Ok(())
-                    } else {
-                        Err("bundled core exited before becoming ready".into())
-                    }
-                },
-            )
+        let engine = Engine::start(&dir.0, binary.clone(), raw, &RoutingSettings::default())
             .await
             .unwrap();
+        let controller = (*engine).clone();
+        let Controller {
+            port,
+            api,
+            ref secret,
+        } = controller;
+        let secret = secret.clone();
+        let config = sanitize(raw, port, api, &secret).unwrap();
+        let client = account::http().unwrap();
+        let base = format!("http://127.0.0.1:{api}");
         assert_eq!(
             client
                 .get(format!("{base}/proxies"))
@@ -1962,7 +2010,7 @@ pub(crate) mod integration {
             controller.routes(RoutingMode::Rule).await.unwrap()[0].selected,
             "测试线路"
         );
-        assert!(!core.1.join("proxy-recovery.json").exists());
+        assert!(!dir.0.join("proxy-recovery.json").exists());
         let response = client
             .put(format!("{base}/configs?force=true"))
             .bearer_auth(&secret)
@@ -2148,33 +2196,11 @@ pub(crate) mod integration {
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         server.join().unwrap().unwrap();
 
-        // Exercise the real Nodes transaction against the isolated bundled core. The stand-in
-        // worker only lists tests and exits; Running owns the core, and no system proxy is touched.
+        // Keep the same bundled core and control channel through the Nodes transaction.
         let raw = "proxies: [{name: one, type: direct}, {name: two, type: direct}]\nproxy-groups: [{name: A, type: select, proxies: [one, two]}, {name: B, type: select, proxies: [one, two]}]\nrules: ['MATCH,B']\n";
-        let settings = RoutingSettings::default();
-        let config = sanitize_routing(raw, port, api, &secret, &settings).unwrap();
-        controller
-            .apply_config(&config, raw, &settings, &[])
-            .await
-            .unwrap();
-        let mut worker = cmd(std::env::current_exe().unwrap())
-            .arg("--list")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = worker.stdin.take().unwrap();
-        let mut nodes = crate::nodes::Nodes::new(&core.1);
-        nodes.engine = Some(Engine {
-            tun: false,
-            worker,
-            input,
-            control: controller.clone(),
-            content: raw.into(),
-            settings: settings.clone(),
-        });
-        nodes.prepare(&core.1, PathBuf::new(), raw).await.unwrap();
+        let mut nodes = crate::nodes::Nodes::new(&dir.0);
+        nodes.engine = Some(engine);
+        nodes.prepare(&dir.0, binary.clone(), raw).await.unwrap();
         let original_revision = nodes.route_revision;
         nodes.select_route("B".into(), "two".into()).await.unwrap();
         assert!(nodes.route_revision > original_revision);
@@ -2201,15 +2227,15 @@ pub(crate) mod integration {
             .select_route("GLOBAL".into(), "one".into())
             .await
             .unwrap();
-        let before = std::fs::read(core.1.join("routing.json")).unwrap();
+        let before = std::fs::read(dir.0.join("routing.json")).unwrap();
         let mut next = nodes.routing.settings.clone();
         next.mode = RoutingMode::Rule;
-        std::fs::create_dir(core.1.join("routing.tmp")).unwrap();
+        std::fs::create_dir(dir.0.join("routing.tmp")).unwrap();
         assert!(nodes
             .apply_routing_settings(next.clone(), Some("B"))
             .await
             .is_err());
-        assert_eq!(std::fs::read(core.1.join("routing.json")).unwrap(), before);
+        assert_eq!(std::fs::read(dir.0.join("routing.json")).unwrap(), before);
         assert_eq!(nodes.routing.settings.mode, RoutingMode::Global);
         let data = controller
             .call(reqwest::Method::GET, "/proxies", None)
@@ -2227,13 +2253,13 @@ pub(crate) mod integration {
                 .unwrap()["mode"],
             "rule"
         );
-        std::fs::remove_dir(core.1.join("routing.tmp")).unwrap();
+        std::fs::remove_dir(dir.0.join("routing.tmp")).unwrap();
         next.mode = RoutingMode::Direct;
         nodes.apply_routing_settings(next, Some("B")).await.unwrap();
         let mut next = nodes.routing.settings.clone();
         next.mode = RoutingMode::Rule;
         nodes.apply_routing_settings(next, Some("B")).await.unwrap();
-        nodes.prepare(&core.1, PathBuf::new(), raw).await.unwrap();
+        nodes.prepare(&dir.0, binary, raw).await.unwrap();
         assert_eq!(
             nodes
                 .view
@@ -2254,6 +2280,6 @@ pub(crate) mod integration {
                 .selected,
             "one"
         );
-        drop(nodes);
+        nodes.stop().unwrap();
     }
 }

@@ -12,6 +12,8 @@ Status: implemented
 
 macOS 的系统授权仅用于创建 utun、接口路由和会话 DNS。授权进程将描述符交给普通用户进程，Mihomo 以原有用户身份运行。DNS 记录随 Dynamic Store 会话释放，路由随网卡回收。Windows 使用原生管理员权限与内核自带的 Wintun。Linux 使用内核网络能力、独立策略表及本地输入接口。工作进程收到主程序 EOF 时，先关闭 TUN 再终止内核。
 
+0.1.29 的 Windows 客户端等到 Wintun 建卡且控制器报告 `tun.enable` 为真才完成启动。未提权时，普通套餐首页提供「以管理员身份重启」，新实例在注册单实例插件前等待旧实例退出。[Windows 启动等待与提权交接](../bug-fix/2026-12-15-capybara-windows-tun-startup.md)
+
 ## Alternatives considered
 
 整个 Mac 客户端提权会让界面、凭据和在线订阅都进入管理员进程。串接第二个 SOCKS 内核需要协调两个内核的出口接口和配置。复用同版内核已有的 TUN 与节点选择，可以在切换节点时保留网卡。允许订阅开启 TUN 会导致登录预热就改变网络，因而接管参数由本机代码生成。

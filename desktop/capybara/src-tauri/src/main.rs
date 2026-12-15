@@ -19,12 +19,15 @@ use serde_json::Value;
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Manager, State};
 use tokio::sync::Mutex;
-use tun::CaptureMode;
+use tun::{CaptureMode, TunFaultKind};
 
 pub fn private_write(path: &Path, content: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
@@ -70,6 +73,8 @@ struct View {
     sync_error: Option<String>,
     sync_error_code: Option<String>,
     capture_mode: CaptureMode,
+    tun_elevated: Option<bool>,
+    tun_fault: Option<TunFaultKind>,
     connection: String,
     connection_error: Option<String>,
     connection_checking: bool,
@@ -91,6 +96,8 @@ impl Default for View {
             sync_error: None,
             sync_error_code: None,
             capture_mode: CaptureMode::System,
+            tun_elevated: tun::is_elevated(),
+            tun_fault: None,
             connection: "disconnected".into(),
             connection_error: None,
             connection_checking: false,
@@ -103,6 +110,14 @@ impl Default for View {
     }
 }
 impl View {
+    fn check_tun_permission(&mut self, elevated: Option<bool>) -> Result<(), Fault> {
+        self.tun_elevated = elevated;
+        if self.capture_mode == CaptureMode::Tun && elevated == Some(false) {
+            self.tun_fault = Some(TunFaultKind::ElevationRequired);
+            return Err(TunFaultKind::ElevationRequired.fault());
+        }
+        Ok(())
+    }
     fn set_sync_error(&mut self, error: Option<&Fault>) {
         if error.is_some_and(|e| e.code == "SUBSCRIPTION_UNAVAILABLE") {
             self.subscription = None;
@@ -128,6 +143,7 @@ where
         return Ok(false);
     }
     enable()?;
+    view.tun_fault = None;
     view.connection = "connected".into();
     view.connection_error = None;
     view.connection_checking = true;
@@ -228,18 +244,37 @@ struct Runtime {
     view: View,
     app: tauri::AppHandle,
     installing: Arc<std::sync::atomic::AtomicBool>,
+    exiting: Arc<AtomicU8>,
     checks: ConnectionChecks,
 }
 impl Runtime {
+    fn ensure_not_exiting(&self) -> Result<(), Fault> {
+        if self.exiting.load(Ordering::SeqCst) != 0 {
+            return Err(Fault::local("应用正在退出，请稍候"));
+        }
+        Ok(())
+    }
+
+    fn cancel_browser_attempt(&mut self) {
+        self.browser_attempt = None;
+        self.view.browser_login = None;
+        if let Some(session) = self.browser_session.take() {
+            tauri::async_runtime::spawn(async move {
+                session.cancel().await;
+            });
+        }
+    }
     async fn connect_to(
         &mut self,
         target: Option<(String, String)>,
     ) -> Result<(nodes::NodeView, Option<PendingCheck>), Fault> {
+        self.ensure_not_exiting()?;
+        if self.installing.load(Ordering::SeqCst) {
+            return Err(Fault::local("正在更新，请稍候再连接"));
+        }
+        self.view.check_tun_permission(tun::is_elevated())?;
         if self.proxy_engine.is_some() {
             self.shutdown().await?;
-        }
-        if self.installing.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Fault::local("正在更新，请稍候再连接"));
         }
         self.check_process().await;
         if self.view.connection != "connected" {
@@ -272,7 +307,10 @@ impl Runtime {
         }
         let tun = self.view.capture_mode == CaptureMode::Tun;
         if tun && self.view.connection != "connected" {
-            nodes.set_tun(true).await?;
+            nodes.set_tun(true).await.inspect_err(|error| {
+                self.view.tun_fault =
+                    TunFaultKind::from_fault_code(&error.code).or(Some(TunFaultKind::ListenFailed));
+            })?;
         }
         let control = std::ops::Deref::deref(
             nodes
@@ -411,6 +449,7 @@ impl Runtime {
         }
     }
     async fn prepare_nodes(&mut self, forced: bool) -> Result<(), Fault> {
+        self.ensure_not_exiting()?;
         let request = {
             let mut nodes = self.nodes.lock().await;
             nodes.check_process();
@@ -422,7 +461,7 @@ impl Runtime {
                 now: now(),
             }
         };
-        if self.installing.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.installing.load(Ordering::SeqCst) {
             return if forced {
                 Err(Fault::local("正在安装应用更新，请稍后更新订阅"))
             } else {
@@ -563,6 +602,65 @@ impl Runtime {
     }
 }
 struct AppState(Arc<Mutex<Runtime>>, Arc<Mutex<nodes::Nodes>>);
+
+fn begin_exit(exiting: &AtomicU8) -> Result<(), Fault> {
+    exiting
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .map(|_| ())
+        .map_err(|_| Fault::local("应用正在退出，请稍候"))
+}
+
+#[tauri::command]
+async fn restart_as_admin(state: State<'_, AppState>) -> Result<View, Fault> {
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        Err(Fault::local("当前系统无需以管理员身份重启"))
+    }
+    #[cfg(windows)]
+    {
+        let mut rt = state.0.lock().await;
+        if tun::is_elevated() == Some(true) {
+            rt.view.tun_elevated = Some(true);
+            rt.view.tun_fault = None;
+            return Ok(rt.view.clone());
+        }
+        if rt.installing.load(Ordering::SeqCst) || updates::prevent_exit(&rt.app) {
+            return Err(Fault::local("正在更新，请稍候再重启"));
+        }
+        begin_exit(&rt.exiting)?;
+        rt.cancel_browser_attempt();
+        if let Err(error) = rt.shutdown().await {
+            rt.exiting.store(0, Ordering::SeqCst);
+            return Err(error);
+        }
+        match tauri::async_runtime::spawn_blocking(|| tun::spawn_elevated_self(std::process::id()))
+            .await
+        {
+            Ok(Ok(())) => {
+                rt.exiting.store(2, Ordering::SeqCst);
+                let app = rt.app.clone();
+                let view = rt.view.clone();
+                drop(rt);
+                app.exit(0);
+                Ok(view)
+            }
+            result => {
+                rt.exiting.store(0, Ordering::SeqCst);
+                if rt.account.logged_in() {
+                    let _ = rt.sync_subscription(false).await;
+                }
+                Err(Fault::local(
+                    if matches!(result, Ok(Err(tun::ElevateError::Cancelled))) {
+                        "已取消管理员授权，当前仍可使用系统代理连接"
+                    } else {
+                        "无法启动管理员窗口，请从托盘退出后右键“以管理员身份运行”"
+                    },
+                ))
+            }
+        }
+    }
+}
 
 #[tauri::command]
 async fn snapshot(state: State<'_, AppState>) -> Result<View, Fault> {
@@ -712,13 +810,7 @@ async fn begin_browser_login(
 #[tauri::command]
 async fn cancel_browser_login(state: State<'_, AppState>) -> Result<View, Fault> {
     let mut rt = state.0.lock().await;
-    rt.browser_attempt = None;
-    rt.view.browser_login = None;
-    if let Some(session) = rt.browser_session.take() {
-        tauri::async_runtime::spawn(async move {
-            session.cancel().await;
-        });
-    }
+    rt.cancel_browser_attempt();
     Ok(rt.view.clone())
 }
 #[tauri::command]
@@ -914,9 +1006,12 @@ mod entries;
 mod store;
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--capybara-engine") {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--capybara-engine")) {
         std::process::exit(engine::worker_main())
     }
+    tun::wait_for_previous_exit_from_args();
+    let exiting = Arc::new(AtomicU8::new(0));
+    let runtime_exiting = exiting.clone();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             desktop::activate(app, args.into_iter());
@@ -936,7 +1031,7 @@ fn main() {
                 desktop::close_window(window);
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             desktop::setup(app.handle());
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -1005,6 +1100,7 @@ fn main() {
                 binary,
                 view,
                 installing,
+                exiting: runtime_exiting,
                 app: app.handle().clone(),
                 checks: ConnectionChecks::default(),
             }));
@@ -1015,6 +1111,9 @@ fn main() {
                 loop {
                     ticks.tick().await;
                     let mut rt = state.lock().await;
+                    if rt.exiting.load(Ordering::SeqCst) != 0 {
+                        continue;
+                    }
                     rt.check_process().await;
                     let _ = rt.sync().await;
                 }
@@ -1039,6 +1138,7 @@ fn main() {
             connect,
             select_and_connect,
             set_capture_mode,
+            restart_as_admin,
             disconnect,
             routing::routing_snapshot,
             routing::save_routing,
@@ -1059,7 +1159,6 @@ fn main() {
     let app = builder
         .build(tauri::generate_context!())
         .expect("卡皮巴拉初始化失败");
-    let exiting = Arc::new(std::sync::atomic::AtomicU8::new(0));
     app.run(move |handle, event| {
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = event {
@@ -1070,15 +1169,11 @@ fn main() {
                 api.prevent_exit();
                 return;
             }
-            use std::sync::atomic::Ordering;
             if exiting.load(Ordering::SeqCst) == 2 {
                 return;
             }
             api.prevent_exit();
-            if exiting
-                .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
+            if begin_exit(&exiting).is_err() {
                 return;
             }
             let state = handle.state::<AppState>().0.clone();
@@ -1174,12 +1269,53 @@ mod connection_tests {
     fn activation_reports_connected_at_once_and_clears_the_previous_error() {
         let mut view = View {
             connection_error: Some("上次连接失败".into()),
+            tun_fault: Some(TunFaultKind::PermissionDenied),
             ..View::default()
         };
         assert!(activate_connection(&mut view, || Ok(())).unwrap());
         assert_eq!(view.connection, "connected");
         assert!(view.connection_error.is_none());
+        assert_eq!(view.tun_fault, None);
         assert!(view.connection_checking);
+    }
+
+    #[test]
+    fn tun_permission_preflight_keeps_the_current_connection_and_skips_unknown_tokens() {
+        let mut view = View {
+            capture_mode: CaptureMode::Tun,
+            connection: "connected".into(),
+            proxy_id: Some(7),
+            ..View::default()
+        };
+        let fault = view.check_tun_permission(Some(false)).unwrap_err();
+        assert_eq!(fault.code, "TUN_ELEVATION_REQUIRED");
+        assert_eq!(view.tun_elevated, Some(false));
+        assert_eq!(view.tun_fault, Some(TunFaultKind::ElevationRequired));
+        assert_eq!(
+            (view.connection.as_str(), view.proxy_id),
+            ("connected", Some(7))
+        );
+        for allowed in [Some(true), None] {
+            view.check_tun_permission(allowed).unwrap();
+        }
+        view.capture_mode = CaptureMode::System;
+        view.check_tun_permission(Some(false)).unwrap();
+    }
+
+    #[test]
+    fn exit_and_elevation_share_one_gate_with_retry_after_cancellation() {
+        let flag = AtomicU8::new(0);
+        begin_exit(&flag).unwrap();
+        assert_eq!(flag.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            begin_exit(&flag).unwrap_err().message,
+            "应用正在退出，请稍候"
+        );
+        flag.store(0, Ordering::SeqCst);
+        begin_exit(&flag).unwrap();
+        flag.store(2, Ordering::SeqCst);
+        assert!(begin_exit(&flag).is_err());
+        assert_eq!(flag.load(Ordering::SeqCst), 2);
     }
 
     #[test]

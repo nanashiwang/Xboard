@@ -13,6 +13,41 @@ export type Subscription = {
     registered_device_count: number;
     registered_device_limit: number | null;
 };
+export type TunFault =
+    | "elevation_required"
+    | "permission_denied"
+    | "driver_or_device_unavailable"
+    | "adapter_or_port_conflict"
+    | "startup_timeout"
+    | "core_exited"
+    | "listen_failed";
+const subscriptionStatusWhitelist: ReadonlySet<string> = new Set<
+    Subscription["status"]
+>(["active", "traffic_exhausted", "expired", "no_plan", "banned"]);
+const captureModeWhitelist: ReadonlySet<string> = new Set<View["capture_mode"]>(
+    ["system", "tun"],
+);
+const connectionWhitelist: ReadonlySet<string> = new Set<View["connection"]>([
+    "connected",
+    "disconnected",
+]);
+const platformWhitelist: ReadonlySet<string> = new Set([
+    "windows",
+    "macos",
+    "linux",
+    "browser-preview",
+]);
+const tunFaultWhitelist: ReadonlySet<string> = new Set<TunFault>([
+    "elevation_required",
+    "permission_denied",
+    "driver_or_device_unavailable",
+    "adapter_or_port_conflict",
+    "startup_timeout",
+    "core_exited",
+    "listen_failed",
+]);
+const semverPattern =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 export type View = {
     logged_in: boolean;
     session_needs_unlock: boolean;
@@ -28,6 +63,8 @@ export type View = {
     sync_error: string | null;
     sync_error_code?: string | null;
     capture_mode: "system" | "tun";
+    tun_elevated?: boolean | null;
+    tun_fault?: TunFault | null;
     connection: "connected" | "disconnected";
     connection_error: string | null;
     connection_checking?: boolean;
@@ -46,11 +83,61 @@ export const emptyView: View = {
     synced_at: null,
     sync_error: null,
     capture_mode: "system",
+    tun_elevated: null,
+    tun_fault: null,
     connection: "disconnected",
     connection_error: null,
     version,
     platform: "",
 };
+export function diagnosticSummary(view: View) {
+    const safeVersion =
+        typeof view.version === "string" &&
+        view.version.length <= 64 &&
+        semverPattern.test(view.version)
+            ? view.version
+            : version;
+    const safePlatform = !view.platform
+        ? "browser-preview"
+        : typeof view.platform === "string" &&
+            platformWhitelist.has(view.platform)
+          ? view.platform
+          : "unknown";
+    const safeConnection =
+        typeof view.connection === "string" &&
+        connectionWhitelist.has(view.connection)
+            ? view.connection
+            : "unknown";
+    const safeCapture = view.proxy_id
+        ? "residential-system"
+        : typeof view.capture_mode === "string" &&
+            captureModeWhitelist.has(view.capture_mode)
+          ? view.capture_mode
+          : "unknown";
+    const safeSubscription =
+        typeof view.subscription?.status === "string" &&
+        subscriptionStatusWhitelist.has(view.subscription.status)
+            ? view.subscription.status
+            : "unknown";
+    const lines = [
+        `Capybara ${safeVersion}`,
+        `Platform: ${safePlatform}`,
+        `Connection: ${safeConnection}`,
+        `Capture: ${safeCapture}`,
+    ];
+    if (typeof view.tun_elevated === "boolean")
+        lines.push(`Elevated: ${view.tun_elevated ? "yes" : "no"}`);
+    if (
+        typeof view.tun_fault === "string" &&
+        tunFaultWhitelist.has(view.tun_fault)
+    )
+        lines.push(`TUN fault: ${view.tun_fault}`);
+    lines.push(
+        `Account sync: ${view.sync_error ? "failed" : view.synced_at ? "ok" : "pending"}`,
+        `Subscription: ${safeSubscription}`,
+    );
+    return lines.join("\n");
+}
 export function quotaPercent(s: Subscription | null) {
     return s && s.traffic.total_bytes > 0
         ? Math.max(

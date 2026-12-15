@@ -37,6 +37,7 @@ import { command, errorText, preview } from "./bridge";
 import {
     bytes,
     date,
+    diagnosticSummary,
     emptyView,
     quotaPercent,
     statusMessage,
@@ -52,21 +53,6 @@ const pages = [
     { id: "help", name: "帮助与设置", icon: LifeBuoy },
 ];
 export default function App() {
-    const proxyRequest: ProxyRequest = async <T,>(
-        action: string,
-        payload?: Record<string, unknown>,
-    ) => {
-        try {
-            if (["store", "order", "checkout", "cancel"].includes(action))
-                return await command<T>("store_request", {
-                    action: action === "store" ? "index" : action,
-                    payload,
-                });
-            return await command<T>("residential_request", { action, payload });
-        } catch (error) {
-            throw new Error(errorText(error));
-        }
-    };
     const nodes = useNodes();
     const routing = useRouting(nodes.refresh);
     const [view, setView] = useState<View>(emptyView),
@@ -82,19 +68,28 @@ export default function App() {
     const loginRef = useRef<HTMLDialogElement>(null),
         mainRef = useRef<HTMLElement>(null),
         polling = useRef(false),
-        acting = useRef(false),
+        actingEpoch = useRef<number | null>(null),
+        syncing = useRef(new Set<number>()),
         mutation = useRef(0),
         mounted = useRef(true);
+    const applyView = (epoch: number, next: View | void) => {
+        if (mounted.current && next && epoch === mutation.current)
+            setView(next);
+    };
     useEffect(() => {
         mounted.current = true;
         const update = async () => {
-            if (polling.current || acting.current) return;
+            if (
+                polling.current ||
+                actingEpoch.current !== null ||
+                syncing.current.has(mutation.current)
+            )
+                return;
             polling.current = true;
             const epoch = mutation.current;
             try {
                 const next = await command("snapshot");
-                if (mounted.current && epoch === mutation.current)
-                    setView(next);
+                applyView(epoch, next);
             } catch (e) {
                 if (mounted.current && epoch === mutation.current)
                     setError(errorText(e));
@@ -121,44 +116,126 @@ export default function App() {
         if (mainRef.current) mainRef.current.scrollTop = 0;
     }, [page]);
     const act = async (name: string, args?: Record<string, unknown>) => {
-        if (acting.current) return;
-        acting.current = true;
-        mutation.current++;
+        if (actingEpoch.current !== null) return;
+        const epoch = ++mutation.current;
+        actingEpoch.current = epoch;
         setBusy(name);
         setError("");
+        if (["connect", "disconnect", "restart_as_admin"].includes(name))
+            nodes.clearError();
         try {
             const next = await command(name, args);
-            if (next) setView(next);
+            applyView(epoch, next);
         } catch (e) {
-            setError(errorText(e));
+            if (mounted.current && epoch === mutation.current)
+                setError(errorText(e));
+            if (name === "connect" && epoch === mutation.current) {
+                try {
+                    const next = await command("snapshot");
+                    applyView(epoch, next);
+                } catch {
+                    // Keep the primary action error untouched if snapshot refresh fails.
+                }
+            }
         } finally {
-            mutation.current++;
-            acting.current = false;
-            setBusy("");
+            if (epoch === mutation.current) mutation.current++;
+            if (actingEpoch.current === epoch) {
+                actingEpoch.current = null;
+                if (mounted.current) setBusy("");
+            }
         }
     };
     const selectNode = async (group: string, name: string) => {
-        if (acting.current || routing.busy || nodes.subscriptionPending) return;
-        acting.current = true;
-        mutation.current++;
+        if (
+            actingEpoch.current !== null ||
+            routing.busy ||
+            nodes.subscriptionPending
+        )
+            return;
+        const epoch = ++mutation.current;
+        actingEpoch.current = epoch;
         setBusy("select_and_connect");
         setError("");
         try {
-            const next = await nodes.select(group, name);
-            if (next) setView(next);
-            else {
+            const next = await nodes.select(
+                group,
+                name,
+                () => epoch === mutation.current,
+            );
+            if (next) applyView(epoch, next);
+            else if (epoch === mutation.current) {
                 // A failed operation can still revoke eligibility or stop the core.
                 // Reconcile both states instead of retaining an old connected badge.
-                await nodes.refresh();
-                setView(await command("snapshot"));
+                await nodes.refresh(() => epoch === mutation.current);
+                if (epoch === mutation.current)
+                    applyView(epoch, await command("snapshot"));
             }
             return next;
         } catch (e) {
-            setError(errorText(e));
+            if (mounted.current && epoch === mutation.current)
+                setError(errorText(e));
         } finally {
-            mutation.current++;
-            acting.current = false;
-            setBusy("");
+            if (epoch === mutation.current) mutation.current++;
+            if (actingEpoch.current === epoch) {
+                actingEpoch.current = null;
+                if (mounted.current) setBusy("");
+            }
+        }
+    };
+    const proxyRequest: ProxyRequest = async <T,>(
+        action: string,
+        payload?: Record<string, unknown>,
+    ) => {
+        if (["store", "order", "checkout", "cancel"].includes(action)) {
+            try {
+                return await command<T>("store_request", {
+                    action: action === "store" ? "index" : action,
+                    payload,
+                });
+            } catch (error) {
+                throw new Error(errorText(error));
+            }
+        }
+        if (action === "connect" || action === "disconnect") {
+            const epoch = ++mutation.current;
+            syncing.current.add(epoch);
+            actingEpoch.current = null;
+            if (mounted.current) setBusy("");
+            nodes.clearPending();
+            setError("");
+            nodes.clearError();
+            try {
+                const result = await command<T>("residential_request", {
+                    action,
+                    payload,
+                });
+                if (mounted.current && epoch === mutation.current) {
+                    try {
+                        const next = await command<View>("snapshot");
+                        applyView(epoch, next);
+                    } catch (e) {
+                        if (mounted.current && epoch === mutation.current)
+                            setError(errorText(e));
+                    }
+                }
+                return result;
+            } catch (error) {
+                if (mounted.current && epoch === mutation.current) {
+                    try {
+                        applyView(epoch, await command<View>("snapshot"));
+                    } catch {
+                        // Keep the primary residential error untouched.
+                    }
+                }
+                throw new Error(errorText(error));
+            } finally {
+                syncing.current.delete(epoch);
+            }
+        }
+        try {
+            return await command<T>("residential_request", { action, payload });
+        } catch (error) {
+            throw new Error(errorText(error));
         }
     };
     const link = async (target: string) => {
@@ -181,21 +258,23 @@ export default function App() {
         connected ||
         (!syncNeedsAttention(view) && s?.status === "active");
     const primaryText =
-        busy === "select_and_connect"
-            ? connected
-                ? "正在切换节点"
-                : "正在建立连接"
-            : busy === "connect"
-              ? "正在建立连接"
-              : busy === "disconnect"
-                ? "正在断开"
-                : busy === "restore_session"
-                  ? "正在恢复登录"
-                  : !view.logged_in
-                    ? "账号登录"
-                    : connected
-                      ? "断开连接"
-                      : "一键连接";
+        busy === "restart_as_admin"
+            ? "正在请求授权"
+            : busy === "select_and_connect"
+              ? connected
+                  ? "正在切换节点"
+                  : "正在建立连接"
+              : busy === "connect"
+                ? "正在建立连接"
+                : busy === "disconnect"
+                  ? "正在断开"
+                  : busy === "restore_session"
+                    ? "正在恢复登录"
+                    : !view.logged_in
+                      ? "账号登录"
+                      : connected
+                        ? "断开连接"
+                        : "一键连接";
     const attention = status.tone === "warning" || status.tone === "danger";
     const statusCard = (
         <section className={"status-card " + status.tone} aria-live="polite">
@@ -369,9 +448,6 @@ export default function App() {
                             view.connection_error ||
                             `${view.proxy_relay || "第一阶段"} → 家宽出口 ${view.proxy_address}`
                         }
-                        onConnection={() =>
-                            void command<View>("snapshot").then(setView)
-                        }
                     />
                 )}
                 {page === "home" && (
@@ -537,7 +613,7 @@ export default function App() {
                                     {view.platform === "macos"
                                         ? "Mac 会请求本次网络设置授权。"
                                         : view.platform === "windows"
-                                          ? "Windows 请从托盘退出后，以管理员身份启动客户端。"
+                                          ? "Windows 可直接点击首页“以管理员身份重启”，授权后即可开启。"
                                           : "Linux 需要 /dev/net/tun 和内核的 CAP_NET_ADMIN 权限。"}
                                 </p>
                             </article>
@@ -579,7 +655,7 @@ export default function App() {
                                 onClick={async () => {
                                     try {
                                         await navigator.clipboard.writeText(
-                                            `Capybara ${view.version}\nPlatform: ${view.platform || "browser-preview"}\nConnection: ${view.connection}\nAccount sync: ${view.sync_error ? "failed" : view.synced_at ? "ok" : "pending"}\nSubscription: ${s?.status || "unknown"}`,
+                                            diagnosticSummary(view),
                                         );
                                         setCopied(true);
                                         setTimeout(

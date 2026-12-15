@@ -314,12 +314,60 @@
 .capture-options button:disabled[aria-pressed="true"] {
     opacity: 1;
 }
+.capture-elevation,
+.capture-elevation-copy,
+.capture-elevate-button {
+    display: flex;
+    align-items: center;
+}
+.capture-elevation {
+    border-top: 1px solid #e3eefb;
+    justify-content: space-between;
+    gap: 8px;
+    margin-inline: 14px;
+    padding-block: 7px 9px;
+}
+.capture-elevation-copy {
+    gap: 6px;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--home-ink);
+}
+.capture-elevation-copy > svg {
+    color: #0878ff;
+    flex-shrink: 0;
+}
+.capture-elevation-copy > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.capture-elevate-button {
+    flex-shrink: 0;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: 8px;
+    background: #e6f2ff;
+    border: 1px solid #bddaff;
+    color: #0968da;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.capture-elevate-button:hover:not(:disabled) {
+    background: #d6e9ff;
+}
 @media (max-width: 1050px) {
-    .capture-row {
+    .capture-row,
+    .capture-elevation {
         margin-inline: 10px;
     }
     .capture-options button {
         padding-inline: 6px;
+    }
+    .capture-elevate-button {
+        padding-inline: 9px;
     }
 }
 .current-node-copy {
@@ -683,6 +731,20 @@
     background: #15345a;
     color: #9acaff;
 }
+[data-theme="dark"] .capture-elevation {
+    border-top-color: #ffffff14;
+}
+[data-theme="dark"] .capture-elevation-copy > svg {
+    color: #70b8ff;
+}
+[data-theme="dark"] .capture-elevate-button {
+    background: #193b63;
+    border-color: #2f5c8f;
+    color: #badeff;
+}
+[data-theme="dark"] .capture-elevate-button:hover:not(:disabled) {
+    background: #214a79;
+}
 [data-theme="dark"] .node-delay [data-status="ok"] {
     color: #71d8ae;
 }
@@ -879,6 +941,143 @@
         padding: 7px 6px;
     }
 }
+@media (max-width: 720px) {
+    .scenic-shell {
+        flex-direction: column;
+    }
+    .scenic-shell .sidebar {
+        position: static;
+        width: auto;
+        inset: auto;
+        margin: 10px 12px 0;
+        padding: 6px 8px;
+        border-radius: 16px;
+        flex-direction: row;
+        align-items: center;
+        gap: 2px;
+    }
+    .scenic-shell .brand-mark,
+    .scenic-shell .brand-mark img {
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+    }
+    .scenic-shell .sidebar nav {
+        margin-top: 0;
+        flex-direction: row;
+        flex: 1;
+        justify-content: space-around;
+        gap: 1px;
+    }
+    .scenic-shell .nav-item {
+        padding: 6px;
+        border-radius: 9px;
+    }
+    .scenic-shell .nav-dot {
+        display: none;
+    }
+    .scenic-shell .sidebar-tools {
+        margin: 0;
+        order: 3;
+    }
+    .scenic-shell .notification-bell,
+    .scenic-shell .sidebar-footer .icon-button {
+        width: 28px;
+        height: 28px;
+    }
+    .scenic-shell .sidebar-account {
+        margin-top: 0;
+        border-top: 0;
+        padding: 1px;
+        order: 4;
+    }
+    .scenic-shell .sidebar-account .avatar {
+        width: 28px;
+        height: 28px;
+    }
+    .scenic-shell .sidebar-footer {
+        order: 5;
+    }
+    .scenic-shell main,
+    .scenic-shell .home-main {
+        margin-left: 0;
+        padding: 10px 12px 16px;
+        height: auto;
+        flex: 1;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+    .scenic-home {
+        flex: none;
+    }
+    .home-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        gap: 12px;
+    }
+    .home-center {
+        overflow: visible;
+    }
+    .journey-hero {
+        flex: none;
+        height: 216px;
+    }
+    .journey-copy {
+        position: absolute;
+        inset: 0;
+        width: 60%;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto minmax(0, 1fr);
+        gap: 6px;
+        padding: 16px;
+        align-items: center;
+    }
+    .journey-copy h2 {
+        margin: 0;
+        font-size: 24px;
+        line-height: 1.25;
+        align-self: start;
+    }
+    .journey-power-wrap {
+        grid-column: 1;
+        grid-row: 3;
+        margin: 0;
+        width: 100px;
+        gap: 8px;
+    }
+    .journey-power {
+        width: 72px;
+        height: 72px;
+    }
+    .journey-power > svg {
+        width: 32px;
+        height: 32px;
+    }
+    .journey-power-wrap > span {
+        font-size: 12px;
+        padding: 3px 8px;
+        border-radius: 8px;
+        background: var(--panel);
+    }
+    .capture-elevation-copy {
+        font-size: 11.5px;
+        gap: 5px;
+    }
+    .capture-elevate-button {
+        font-size: 11.5px;
+        padding: 6px 8px;
+    }
+    .home-shortcut {
+        flex-direction: row;
+        align-items: center;
+        padding: 12px 10px;
+        gap: 8px;
+    }
+    .home-nodes {
+        max-height: 400px;
+    }
+}
 @media (max-height: 850px) {
     .scenic-shell .sidebar-note {
         display: none;
@@ -1006,6 +1205,40 @@
         padding: 14px 10px;
         gap: 10px;
     }
+    .home-center.has-elevation {
+        gap: 6px;
+    }
+    .home-center.has-elevation .current-node {
+        padding: 8px 12px;
+    }
+    .home-center.has-elevation .capture-row {
+        padding-block: 5px;
+    }
+    .home-center.has-elevation .capture-elevation {
+        padding-block: 5px 6px;
+    }
+    .home-center.has-elevation .capture-elevate-button {
+        padding-block: 5px;
+    }
+    .home-center.has-elevation .routing-control {
+        padding: 10px 14px;
+    }
+    .home-center.has-elevation .routing-heading {
+        margin-bottom: 6px;
+    }
+    .home-center.has-elevation .routing-modes button {
+        padding-block: 6px;
+    }
+    .home-center.has-elevation .routing-description {
+        margin-top: 5px;
+        font-size: 11px;
+    }
+    .home-center.has-elevation .home-shortcut {
+        padding: 7px 10px;
+    }
+    .home-center.has-elevation .home-usage {
+        padding: 6px 10px;
+    }
 }
 @media (max-height: 650px) {
     .scenic-shell .sidebar {
@@ -1058,6 +1291,40 @@
     .node-test-button {
         padding: 10px;
         margin-top: 8px;
+    }
+    .home-center.has-elevation {
+        gap: 5px;
+    }
+    .home-center.has-elevation .current-node {
+        padding: 7px 12px;
+    }
+    .home-center.has-elevation .capture-row {
+        padding-block: 4px;
+    }
+    .home-center.has-elevation .capture-elevation {
+        padding-block: 4px 5px;
+    }
+    .home-center.has-elevation .capture-elevate-button {
+        padding-block: 4px;
+    }
+    .home-center.has-elevation .routing-control {
+        padding: 8px 12px;
+    }
+    .home-center.has-elevation .routing-heading {
+        margin-bottom: 5px;
+    }
+    .home-center.has-elevation .routing-modes button {
+        padding-block: 5px;
+    }
+    .home-center.has-elevation .routing-description {
+        margin-top: 4px;
+        font-size: 11px;
+    }
+    .home-center.has-elevation .home-shortcut {
+        padding: 5px 8px;
+    }
+    .home-center.has-elevation .home-usage {
+        padding: 5px 10px;
     }
 }
 /* Compact the left controls when notices or routing reduce the artwork height. */
