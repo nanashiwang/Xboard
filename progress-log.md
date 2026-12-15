@@ -20,7 +20,14 @@
 - **跨厂商复审**　Carbon 审查 Rust 后端为 PASS，Astra 审查 Carbon 的前端测试修复为 PASS。
 - **修复后本地复测（macOS arm64）**　`npm test` 退出 0，Vitest 13 个文件共 107 项通过，Node 脚本 17 项通过。`npm run build` 退出 0。`cargo fmt --check`、`cargo check --locked --bins`、`cargo test --locked` 均退出 0，Rust 92 项通过、0 项失败、3 项按环境忽略（原生钥匙串、特权 TUN 收发、在线家宽端点）。`python3 .agents/workflow.py verify` 退出 0，本地 75 篇笔记的目录、相对链接和格式通过检查，归档与封印均为 0。
 
-新一轮 GitHub Actions 四平台验证待推送后核实。0.1.29 尚未发布 Release，也未进行线上验证。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28)
+**第二轮四平台 CI**　[`master` 提交 3ca2a22e](https://github.com/nanashiwang/Xboard/commit/3ca2a22e8f9a87c24b2c6bf5d887587aa2a9980f) 触发的 [Agent Workflow Notes Run 49571396579](https://github.com/nanashiwang/Xboard/actions/runs/49571396579) 与 [Docker Build and Publish Run 49571396276](https://github.com/nanashiwang/Xboard/actions/runs/49571396276) 均通过；[Capybara Desktop Run 49571396309](https://github.com/nanashiwang/Xboard/actions/runs/49571396309) 结果如下（`publish` 保持跳过）：
+
+- **Windows x64**（[Job 152637610125](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152637610125)）：✅ 通过。Rust 常规测试 97 通过、0 失败、2 忽略（19.40 秒），生产路径原生 Windows TUN 收发测试 `native_tun_transports` 通过且耗时 **2.54 秒**，已上传 `capybara-x86_64-pc-windows-msvc` 安装包产物。
+- **Intel Mac**（[Job 152637610105](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152637610105)）：✅ 通过。前端 Vitest（107/107）与 Node 测试、Rust 测试、原生 TUN 收发、Keychain 校验及公证打包全部通过，已上传 `capybara-x86_64-apple-darwin` 产物。
+- **Linux x64**（[Job 152637610675](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152637610675)）：✅ 通过。原生 TUN 收发与打包全部通过，已上传 `capybara-x86_64-unknown-linux-gnu` 产物。
+- **macOS arm64**：⚠️ 未执行（两次队列超时）。第 1 次（[Job 152637609550](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152637609550)，`15:06:20Z`–`15:21:21Z`）与 `rerun --failed` 第 2 次（[Job 152660296745](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152660296745)，`15:34:46Z`–`15:49:47Z`）均因 GitHub `macos-15` 托管队列超过 15 分钟未分配 runner（`runner_name: ""`，0 步执行）而被系统自动取消。注：首轮提交 `f61da002` 已在 `macos-15` 通过构建，本次修改也在本机 Apple Silicon 通过全部前后端测试，待 GitHub `macos-15` 队列恢复后重跑或随 `publish=true` 一并复验。
+
+0.1.29 尚未发布 Release，也未进行线上验证与真实 Windows 桌面 UAC 实机验收。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28)
 
 <a id="local-tun-20261201"></a>
 

@@ -1,6 +1,6 @@
 ### 卡皮巴拉桌面 0.1.29（待发布）· Windows 本机 TUN 启动修复与一键提权
 
-Windows 本机 TUN 最多等待 60 秒，Wintun 网卡就绪后即可连接。缺少权限时，可在首页点「以管理员身份重启」。针对首轮 CI 的 Windows 启动超时和 Intel Mac 测试时序问题，`master` 已调整启动期限和测试，待四平台复验。**0.1.29 尚未发布，当前公开正式版为 0.1.28。** [排查与验证进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
+Windows 本机 TUN 最多等待 60 秒，Wintun 网卡就绪后即可连接。缺少权限时，可在首页点「以管理员身份重启」。`master` 提交 [`3ca2a22e`](https://github.com/nanashiwang/Xboard/commit/3ca2a22e8f9a87c24b2c6bf5d887587aa2a9980f) 的第二轮 CI 中，Windows x64（含原生 TUN 收发 2.54 秒）、Intel Mac 与 Linux x64 均已通过并产出安装包；macOS arm64 因 GitHub `macos-15` 队列两次超时 15 分钟未分配 runner 被自动取消（此前提交 `f61da002` 与本机 Apple Silicon 均已验证通过，待队列恢复后重跑或发版时一并构建）。**0.1.29 尚未发布，当前公开正式版为 0.1.28。** [排查与验证进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
 
 ### 卡皮巴拉桌面 0.1.28 · 本机 TUN
 
