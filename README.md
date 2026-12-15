@@ -1,6 +1,6 @@
 ### 卡皮巴拉桌面 0.1.29（待发布）· Windows 本机 TUN 启动修复与一键提权
 
-Windows 连接本机 TUN 时会等待 Wintun 网卡就绪。缺少权限时，可以直接在首页点「以管理员身份重启」。**源码 0.1.29 已准备并推送 `master`，等待四平台 CI 构建核验。当前公开正式版仍为 0.1.28。** [排查与验证进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
+Windows 本机 TUN 最多等待 60 秒，Wintun 网卡就绪后即可连接。缺少权限时，可在首页点「以管理员身份重启」。针对首轮 CI 的 Windows 启动超时和 Intel Mac 测试时序问题，`master` 已调整启动期限和测试，待四平台复验。**0.1.29 尚未发布，当前公开正式版为 0.1.28。** [排查与验证进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
 
 ### 卡皮巴拉桌面 0.1.28 · 本机 TUN
 

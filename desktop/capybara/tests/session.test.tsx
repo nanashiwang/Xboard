@@ -1,7 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
 import {
     act,
     cleanup,
+    configure,
     fireEvent,
     render,
     screen,
@@ -23,6 +33,12 @@ vi.mock("../src/bridge", () => ({
     errorText: () => "未获得钥匙串授权，可以重试或重新登录",
 }));
 let state: View;
+beforeAll(() => {
+    configure({ asyncUtilTimeout: 5000 });
+});
+afterAll(() => {
+    configure({ asyncUtilTimeout: 1000 });
+});
 beforeEach(() => {
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
     for (const [name, open] of [

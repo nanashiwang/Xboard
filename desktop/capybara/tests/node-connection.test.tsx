@@ -736,6 +736,7 @@ it("发起家宽 PX-1 连接后切回首页先断开成功，PX-1 迟到返回�
         screen.getByText("未连接", { selector: ".connection-state" }),
     ).toBeTruthy();
 
+    const disconnectedView = structuredClone(backend);
     const snapshotsBeforeStalePx1 = snapshotCount;
     // Even if backend snapshot would look connected, stale PX-1 must skip snapshot completely.
     backend = {
@@ -754,16 +755,10 @@ it("发起家宽 PX-1 连接后切回首页先断开成功，PX-1 迟到返回�
         screen.getByText("未连接", { selector: ".connection-state" }),
     ).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "家宽代理 PX-1" })).toBeNull();
+    backend = structuredClone(disconnectedView);
 
     // Case B: PX-1 connect resolves while Home disconnect is still in flight;
     // disconnect result must land immediately without waiting for 2s polling.
-    backend = {
-        ...backend,
-        connection: "connected",
-        proxy_id: null,
-        proxy_relay: null,
-        proxy_address: null,
-    };
     fireEvent.click(powerButton());
     await waitFor(() =>
         expect(powerButton().getAttribute("aria-label")).toBe("断开连接"),
@@ -953,6 +948,7 @@ it("连续发起 PX-1、PX-2 连接时 PX-2 先完成立刻更新界面，不被
     expect(screen.getByRole("heading", { name: "家宽代理 PX-2" })).toBeTruthy();
     expect(screen.getByText("新加坡 01 → 198.51.100.88")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "家宽代理 PX-1" })).toBeNull();
+    backend = structuredClone(px2View);
 
     // 5. Reverse mid-flight interleaving: an older residential request finishes WHILE a newer
     // residential connect's snapshot is still in flight -> newer snapshot still lands immediately.

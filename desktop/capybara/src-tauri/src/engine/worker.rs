@@ -1,3 +1,5 @@
+#[cfg(test)]
+use super::startup_diagnostics::{CoreLogTail, ProbeTrace};
 use super::{cmd, Controller, ExpectedConfig, Launch};
 use crate::{
     account::Fault,
@@ -132,6 +134,8 @@ const MAX_LINE_BYTES: usize = 2048;
 struct LogDrainer {
     prefix: Arc<Mutex<Vec<u8>>>,
     thread: JoinHandle<()>,
+    #[cfg(test)]
+    recent: Arc<Mutex<CoreLogTail>>,
 }
 
 fn spawn_tun_log_drainer(
@@ -141,13 +145,21 @@ fn spawn_tun_log_drainer(
 ) -> LogDrainer {
     let prefix = Arc::new(Mutex::new(Vec::with_capacity(MAX_LINE_BYTES)));
     let partial = prefix.clone();
+    #[cfg(test)]
+    let recent = Arc::new(Mutex::new(CoreLogTail::default()));
+    #[cfg(test)]
+    let tail = recent.clone();
     let thread = thread::spawn(move || {
         let mut bytes = [0u8; 4096];
         let mut truncated = false;
         let active = || inspecting.load(Relaxed) && fault.get().is_none();
         let inspect = |line: &[u8]| {
             if active() {
-                if let Some(kind) = classify_core_line(&String::from_utf8_lossy(line)) {
+                let text = String::from_utf8_lossy(line);
+                let kind = classify_core_line(&text);
+                #[cfg(test)]
+                tail.lock().unwrap().record(&text, kind);
+                if let Some(kind) = kind {
                     let _ = fault.set(kind);
                 }
             }
@@ -190,7 +202,12 @@ fn spawn_tun_log_drainer(
             }
         }
     });
-    LogDrainer { prefix, thread }
+    LogDrainer {
+        prefix,
+        thread,
+        #[cfg(test)]
+        recent,
+    }
 }
 
 fn core_command(launch: &Launch) -> Command {
@@ -242,9 +259,20 @@ fn worker_io_with(
     let Ok(launch) = serde_json::from_str::<Launch>(&line) else {
         return 1;
     };
-    match run_core(command(&launch), launch, stdin, &mut output) {
+    #[cfg(test)]
+    let mut trace = ProbeTrace::new();
+    match run_core(
+        command(&launch),
+        launch,
+        stdin,
+        &mut output,
+        #[cfg(test)]
+        &mut trace,
+    ) {
         Ok(()) => 0,
         Err(error) => {
+            #[cfg(test)]
+            trace.report(&error.code);
             let mut reply = json!({"error":error.message});
             if let Some(kind) = TunFaultKind::from_fault_code(&error.code) {
                 reply["tun_fault"] = json!(kind);
@@ -260,6 +288,7 @@ fn run_core(
     launch: Launch,
     mut stdin: impl Read + Send + 'static,
     output: &mut impl Write,
+    #[cfg(test)] trace: &mut ProbeTrace,
 ) -> Result<(), Fault> {
     let file = RuntimeFile(launch.dir.join("runtime.yaml"));
     let expected = ExpectedConfig::from_yaml(
@@ -309,6 +338,10 @@ fn run_core(
     };
     let startup_seconds = if cfg!(target_os = "macos") && launch.tun {
         150
+    } else if cfg!(windows) && launch.tun {
+        // Mihomo v1.19.33 can make three slow tun.New attempts. A Wintun 0.14.1
+        // device-interface wait alone can consume 15 s in each attempt.
+        60
     } else {
         35
     };
@@ -348,12 +381,16 @@ fn run_core(
                 _ => Err("内核未能加载配置，请检查线路配置或重新连接".into()),
             }
         },
+        #[cfg(test)]
+        trace,
     ));
     inspecting.store(false, Relaxed);
-    for drainer in drainers.into_iter().flatten() {
+    for drainer in drainers.iter().flatten() {
         // Release even a partial line held by a reader blocked waiting for its next byte.
         *drainer.prefix.lock().unwrap() = Vec::new();
     }
+    #[cfg(not(test))]
+    drop(drainers);
     let ready = match ready {
         Err(e) if TunFaultKind::from_fault_code(&e.code).is_some() => {
             Err(fault.get().map(|kind| kind.fault()).unwrap_or(e))
@@ -402,9 +439,18 @@ fn run_core(
     }
     let _ = core.kill();
     let _ = core.wait();
-    recovery
+    let result = recovery
         .map_err(|_| Fault::local("代理恢复失败，请重启应用修复"))
-        .and(result)
+        .and(result);
+    #[cfg(test)]
+    if result.is_err() {
+        for (stream, drainer) in ["stdout", "stderr"].into_iter().zip(&drainers) {
+            if let Some(drainer) = drainer {
+                drainer.recent.lock().unwrap().report(stream);
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]

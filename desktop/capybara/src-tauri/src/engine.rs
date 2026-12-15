@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod startup_diagnostics;
 mod worker;
 use crate::{
     account::{self, Fault},
@@ -108,18 +110,41 @@ impl ExpectedConfig {
             rule_count,
         })
     }
-    fn matches(&self, general: &Value, proxies: &Value, rules: &Value) -> bool {
+    fn general_mismatch(&self, general: &Value) -> Option<&'static str> {
+        if general["mode"].as_str() != Some(self.mode.as_str()) {
+            return Some("mode_mismatch");
+        }
+        if self.require_tun {
+            match general["tun"]["enable"].as_bool() {
+                Some(true) => (),
+                Some(false) => return Some("tun_enable=false"),
+                None => return Some("tun_enable_missing_or_invalid"),
+            }
+        }
+        (general["mixed-port"].as_u64() != Some(u64::from(self.port))).then_some("port_mismatch")
+    }
+    fn proxies_mismatch(&self, proxies: &Value) -> Option<&'static str> {
         let map = &proxies["proxies"];
-        general["mode"].as_str() == Some(self.mode.as_str())
-            && (!self.require_tun || general["tun"]["enable"].as_bool() == Some(true))
-            && general["mixed-port"].as_u64() == Some(u64::from(self.port))
-            && self.targets.iter().all(|name| map[name].is_object())
-            && map["GLOBAL"]["type"] == "Selector"
-            && map["GLOBAL"]["now"].as_str() == self.global_choices.first().map(String::as_str)
-            && map["GLOBAL"]["all"] == json!(self.global_choices)
-            && rules["rules"]
-                .as_array()
-                .is_some_and(|rules| rules.len() == self.rule_count)
+        if !self.targets.iter().all(|name| map[name].is_object()) {
+            return Some("proxies_mismatch");
+        }
+        let global = &map["GLOBAL"];
+        if global["type"] != "Selector" {
+            return Some("global_type_mismatch");
+        }
+        if global["now"].as_str() != self.global_choices.first().map(String::as_str) {
+            return Some("global_selection_mismatch");
+        }
+        (global["all"] != json!(self.global_choices)).then_some("global_choices_mismatch")
+    }
+    fn rules_mismatch(&self, rules: &Value) -> Option<&'static str> {
+        (rules["rules"].as_array().map(Vec::len) != Some(self.rule_count))
+            .then_some("rules_mismatch")
+    }
+    fn matches(&self, general: &Value, proxies: &Value, rules: &Value) -> bool {
+        self.general_mismatch(general).is_none()
+            && self.proxies_mismatch(proxies).is_none()
+            && self.rules_mismatch(rules).is_none()
     }
 }
 impl std::ops::Deref for Engine {
@@ -398,6 +423,16 @@ impl Engine {
         let secret = uuid::Uuid::new_v4().to_string();
         let config = runtime_config(content, port, api, &secret, settings, tun)?;
         let config = selected_config(&config, selection)?;
+        #[cfg(all(windows, test))]
+        let config = if tun {
+            // The native smoke test needs the retry warnings that precede a final Wintun error.
+            let mut yaml: serde_yaml::Value =
+                serde_yaml::from_str(&config).map_err(|_| "本地配置无效")?;
+            yaml["log-level"] = "warning".into();
+            serde_yaml::to_string(&yaml).map_err(|_| "无法生成本地配置")?
+        } else {
+            config
+        };
         private_write(&dir.join("runtime.yaml"), config.as_bytes())?;
         let launch = Launch {
             tun,
@@ -518,20 +553,30 @@ impl Controller {
         expected: &ExpectedConfig,
         timeout: Duration,
         mut check_lifecycle: F,
+        #[cfg(test)] trace: &mut startup_diagnostics::ProbeTrace,
     ) -> Result<(), Fault>
     where
         F: FnMut() -> Result<(), Fault>,
     {
-        let client = account::http()?;
         let period = Duration::from_millis(200);
         let poll = async {
+            let client = account::http()?;
             loop {
-                if let Ok(result) = tokio::time::timeout(
-                    Duration::from_millis(800),
-                    self.probe_ready(&client, expected),
+                #[cfg(test)]
+                trace.begin();
+                let attempt = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    self.probe_ready(
+                        &client,
+                        expected,
+                        #[cfg(test)]
+                        trace,
+                    ),
                 )
-                .await
-                {
+                .await;
+                #[cfg(test)]
+                trace.finish(attempt.is_err());
+                if let Ok(result) = attempt {
                     if result? {
                         return Ok(());
                     }
@@ -540,10 +585,10 @@ impl Controller {
             }
         };
         let deadline = tokio::time::timeout(timeout, poll);
-        tokio::pin!(deadline);
         // A slow HTTP body must not delay a stop request or a classified listener error.
         let mut ticks = tokio::time::interval(period);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tokio::pin!(deadline);
         loop {
             tokio::select! {
                 biased;
@@ -563,9 +608,19 @@ impl Controller {
         &self,
         client: &reqwest::Client,
         expected: &ExpectedConfig,
+        #[cfg(test)] trace: &mut startup_diagnostics::ProbeTrace,
     ) -> Result<bool, String> {
-        let mut data = Vec::new();
-        for path in ["/configs", "/proxies", "/rules"] {
+        // Check each response before fetching the next one. Wintun can still be starting
+        // while the controller and mixed port already accept loopback connections.
+        type Check = fn(&ExpectedConfig, &Value) -> Option<&'static str>;
+        let checks: [(&str, Check); 3] = [
+            ("/configs", ExpectedConfig::general_mismatch),
+            ("/proxies", ExpectedConfig::proxies_mismatch),
+            ("/rules", ExpectedConfig::rules_mismatch),
+        ];
+        for (path, mismatch) in checks {
+            #[cfg(test)]
+            trace.at(path, "await_headers");
             let response = match client
                 .get(format!("http://127.0.0.1:{}{path}", self.api))
                 .bearer_auth(&self.secret)
@@ -573,8 +628,21 @@ impl Controller {
                 .await
             {
                 Ok(response) => response,
-                Err(_) => return Ok(false),
+                Err(_error) => {
+                    #[cfg(test)]
+                    trace.at(
+                        path,
+                        if _error.is_connect() {
+                            "api_unreachable"
+                        } else {
+                            "api_request_error"
+                        },
+                    );
+                    return Ok(false);
+                }
             };
+            #[cfg(test)]
+            trace.response(response.status());
             if matches!(
                 response.status(),
                 reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
@@ -586,20 +654,36 @@ impl Controller {
             }
             let value = match response.json::<Value>().await {
                 Ok(value) => value,
-                Err(_) => return Ok(false),
+                Err(_) => {
+                    #[cfg(test)]
+                    trace.at(path, "invalid_response_body");
+                    return Ok(false);
+                }
             };
-            data.push(value);
-        }
-        if !expected.matches(&data[0], &data[1], &data[2]) {
-            return Ok(false);
+            if let Some(_reason) = mismatch(expected, &value) {
+                #[cfg(test)]
+                trace.at(path, _reason);
+                return Ok(false);
+            }
         }
         // GetPorts normally reflects an active listener; also reject a socket closed after
         // a partial listener setup failure. This probe does not change the system proxy.
-        Ok(
+        #[cfg(test)]
+        trace.at("mixed_port", "connect");
+        let connected =
             tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, expected.port))
                 .await
-                .is_ok(),
-        )
+                .is_ok();
+        #[cfg(test)]
+        trace.at(
+            "mixed_port",
+            if connected {
+                "ready"
+            } else {
+                "mixed_port_connect_err"
+            },
+        );
+        Ok(connected)
     }
     async fn call(
         &self,
@@ -1234,12 +1318,103 @@ mod tests {
             secret: "private".into(),
         };
         controller
-            .wait_ready(&expected, Duration::from_secs(10), || Ok(()))
+            .wait_test_ready(&expected, Duration::from_secs(10), || Ok(()))
             .await
             .unwrap();
         assert!(attempts.load(Ordering::SeqCst) >= 3);
         server.finish().unwrap();
     }
+
+    #[tokio::test]
+    async fn slow_healthy_probe_finishes_all_three_requests_in_one_attempt() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let mixed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (mut expected, mut general, proxies, rules) =
+            startup_fixture(mixed.local_addr().unwrap().port());
+        expected.require_tun = true;
+        general["tun"] = json!({"enable":true});
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = requests.clone();
+        let server = readiness_server(move |path, _| {
+            count.fetch_add(1, Ordering::Relaxed);
+            // Each response fits the former 800 ms budget, but the full probe doesn't.
+            std::thread::sleep(Duration::from_millis(310));
+            (
+                200,
+                match path {
+                    "/configs" => general.clone(),
+                    "/proxies" => proxies.clone(),
+                    "/rules" => rules.clone(),
+                    _ => panic!("unexpected readiness endpoint"),
+                },
+            )
+        });
+        let controller = Controller {
+            port: expected.port,
+            api: server.api,
+            secret: "private".into(),
+        };
+        controller
+            .wait_test_ready(&expected, Duration::from_secs(5), || Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(requests.load(Ordering::Relaxed), 3);
+        server.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn readiness_recovers_when_a_reused_loopback_connection_stops_answering() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::{TcpListener, TcpStream};
+        async fn reply(conn: &mut BufReader<TcpStream>, path: &str, body: Option<&Value>) {
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(conn.read_line(&mut headers).await.unwrap() > 0);
+            }
+            assert_eq!(headers.split_whitespace().nth(1), Some(path));
+            // None deliberately announces a byte that never arrives on this open socket.
+            let body = body.map(Value::to_string).unwrap_or_default();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len().max(1)
+            );
+            conn.get_mut().write_all(response.as_bytes()).await.unwrap();
+        }
+
+        let mixed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (expected, general, proxies, rules) =
+            startup_fixture(mixed.local_addr().unwrap().port());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let controller = Controller {
+            port: expected.port,
+            api: listener.local_addr().unwrap().port(),
+            secret: "private".into(),
+        };
+        let server = async {
+            let mut stale = BufReader::new(listener.accept().await.unwrap().0);
+            reply(&mut stale, "/configs", Some(&general)).await;
+            reply(&mut stale, "/proxies", None).await;
+            let mut fresh = BufReader::new(listener.accept().await.unwrap().0);
+            for (path, body) in [
+                ("/configs", &general),
+                ("/proxies", &proxies),
+                ("/rules", &rules),
+            ] {
+                reply(&mut fresh, path, Some(body)).await;
+            }
+        };
+        let startup = controller.wait_test_ready(&expected, Duration::from_secs(7), || Ok(()));
+        tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(server, startup).1
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn tun_startup_waits_until_tun_enable_becomes_true() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1289,7 +1464,7 @@ mod tests {
             secret: "private".into(),
         };
         controller
-            .wait_ready(&expected, Duration::from_secs(5), || Ok(()))
+            .wait_test_ready(&expected, Duration::from_secs(5), || Ok(()))
             .await
             .unwrap();
         assert!(start.elapsed() >= delay && inactive_requests.load(Ordering::Relaxed) > 0);
@@ -1330,7 +1505,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
         let fault = controller
-            .wait_ready(&expected, Duration::from_secs(3), || {
+            .wait_test_ready(&expected, Duration::from_secs(3), || {
                 if accepted.get().is_some() {
                     Err(TunFaultKind::PermissionDenied.fault())
                 } else {
@@ -1345,7 +1520,7 @@ mod tests {
             "lifecycle check waited for the HTTP deadline"
         );
         let timeout = controller
-            .wait_ready(&expected, Duration::from_millis(75), || Ok(()))
+            .wait_test_ready(&expected, Duration::from_millis(75), || Ok(()))
             .await
             .unwrap_err();
         assert_eq!(timeout.code, TunFaultKind::StartupTimeout.code());
@@ -1364,7 +1539,7 @@ mod tests {
             secret: "wrong".into(),
         };
         assert!(controller
-            .wait_ready(&expected, Duration::from_secs(10), || Ok(()))
+            .wait_test_ready(&expected, Duration::from_secs(10), || Ok(()))
             .await
             .unwrap_err()
             .message
@@ -1386,14 +1561,14 @@ mod tests {
             ..controller
         };
         assert!(controller
-            .wait_ready(&expected, Duration::from_millis(250), || Ok(()))
+            .wait_test_ready(&expected, Duration::from_millis(250), || Ok(()))
             .await
             .unwrap_err()
             .message
             .contains("超时"));
         assert_eq!(
             controller
-                .wait_ready(&expected, Duration::from_secs(2), || Err(
+                .wait_test_ready(&expected, Duration::from_secs(2), || Err(
                     "连接已取消".into()
                 ))
                 .await
@@ -1641,7 +1816,7 @@ pub(crate) mod integration {
         );
         let controller = Controller { port, api, secret };
         controller
-            .wait_ready(
+            .wait_test_ready(
                 &ExpectedConfig::from_yaml(&config).unwrap(),
                 Duration::from_secs(35),
                 || {

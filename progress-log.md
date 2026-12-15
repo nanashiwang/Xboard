@@ -13,7 +13,14 @@
 - **版本升级后本地复测（macOS）**　`npm test` 退出 0（Vitest 13 个文件、107 项通过，Node 脚本 17 项通过）。`npm run build` 退出 0。`cargo fmt --check`、`cargo test --locked` 均退出 0，Rust 89 项通过、3 项按环境忽略（原生钥匙串、特权 TUN 收发、在线家宽端点）。`python3 .agents/workflow.py verify` 退出 0，笔记目录、格式、相对链接与归档封印检查通过。
 - **交付前的独立验收**　Playwright 在 1440×900、1180×780、1180×720、1000×620、760×620、390×844 六个视口验证提权条、模拟重启和切回系统代理，退出 0。Carbon 审查 Rust 后端通过，Astra 的前端终审及 4 项追加竞态复验通过，Neon 已复核桌面和移动实图。真实 Windows UAC 的同意、取消和异账号重启仍待实机验收。
 
-本次 `master` 推送用于验证四个构建目标（Apple Silicon Mac、Intel Mac、Windows x64、Linux x64），GitHub Actions 结果待推送后核验。0.1.29 尚未发布 Release，官网和 Hub 生产下载清单仍指向公开正式版 0.1.28。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28)
+**首轮四平台 CI**　[`master` 提交 f61da00](https://github.com/nanashiwang/Xboard/commit/f61da002c3eb8972ea96015eed74adc280a67838) 的 [Capybara Desktop Run 49533796185](https://github.com/nanashiwang/Xboard/actions/runs/49533796185) 未通过。macOS arm64 与 Linux x64 构建通过，Linux 的 `native_tun_transports` 用时 0.27 秒。Windows x64 同一测试在 36.10 秒报 `TUN_STARTUP_TIMEOUT`。Intel Mac 的钥匙串授权和 PX-1、PX-2 交错连接测试失败，另 105 项通过。
+
+- **Windows**　原有 35 秒期限短于 Wintun 三次设备等待可能占用的 45 秒。首轮日志无法确认具体卡在哪一步。Windows TUN 现在最多等待 60 秒，分阶段探测每轮共用 2 秒，仍每 200 毫秒检查取消、内核退出和监听失败。测试失败时输出脱敏阶段和事件，生产 TUN 保持 `error` 级别。
+- **Intel Mac**　家宽连接测试在切换场景前恢复模拟后端快照，防止轮询读到上一个场景故意植入的迟到状态。钥匙串测试将异步断言等待上限调至 5 秒，结束后恢复为 1 秒。两处改动只涉及测试。
+- **跨厂商复审**　Carbon 审查 Rust 后端为 PASS，Astra 审查 Carbon 的前端测试修复为 PASS。
+- **修复后本地复测（macOS arm64）**　`npm test` 退出 0，Vitest 13 个文件共 107 项通过，Node 脚本 17 项通过。`npm run build` 退出 0。`cargo fmt --check`、`cargo check --locked --bins`、`cargo test --locked` 均退出 0，Rust 92 项通过、0 项失败、3 项按环境忽略（原生钥匙串、特权 TUN 收发、在线家宽端点）。`python3 .agents/workflow.py verify` 退出 0，本地 75 篇笔记的目录、相对链接和格式通过检查，归档与封印均为 0。
+
+新一轮 GitHub Actions 四平台验证待推送后核实。0.1.29 尚未发布 Release，也未进行线上验证。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28)
 
 <a id="local-tun-20261201"></a>
 
