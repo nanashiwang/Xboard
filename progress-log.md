@@ -27,7 +27,9 @@
 - **Intel Mac**（[Job 152637610105](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152637610105)）：✅ 通过。前端 Vitest（107/107）与 Node 测试、Rust 测试、原生 TUN 收发与安装包构建全部通过，已上传 `capybara-x86_64-apple-darwin` 产物（88.3 MB）。
 - **Linux x64**（[Job 152637610675](https://github.com/nanashiwang/Xboard/actions/runs/49571396309/job/152637610675)）：✅ 通过。前端测试、Rust 测试、原生 TUN 收发与打包全部通过，已上传 `capybara-x86_64-unknown-linux-gnu` 产物（159.1 MB）。
 
-0.1.29 尚未发布 Release，也未进行线上验证与真实 Windows 桌面 UAC 实机验收。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.28](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.28)
+**GitHub Release 0.1.29 正式签名发布**　[四目标签名发布 Run 49603301159](https://github.com/nanashiwang/Xboard/actions/runs/49603301159)（`workflow_dispatch publish=true`，基线 `master @ 19c2b0b9`）于北京时间 2026-12-16 01:51 完成（首轮 macOS arm64 因 `macos-15` 队列超 15 分钟自动取消，`rerun --failed` 补跑后 3 分 55 秒通过并自动完成 `publish`）。四目标（[macOS arm64](https://github.com/nanashiwang/Xboard/actions/runs/49603301159/job/152764468501)、[Intel Mac](https://github.com/nanashiwang/Xboard/actions/runs/49603301159/job/152764472468)、[Windows x64](https://github.com/nanashiwang/Xboard/actions/runs/49603301159/job/152764470956)、[Linux x64](https://github.com/nanashiwang/Xboard/actions/runs/49603301159/job/152764571393)）均通过原生 TUN 收发、macOS Developer ID / Keychain 交接、Tauri 更新签名与入口签名校验。[正式版 0.1.29](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.29) 已设为 `latest`，已回读核对全部 21 项附件、`SHA256SUMS.txt` 全部 16 项摘要、`capybara-latest.json` / `capybara-current.json` / `capybara-hub.json`（均含 `0.1.29` 四平台条目）及签名入口清单 `capybara-entrypoints.json`。
+
+官网（`capybarago.uk`）与备用下载站（`capybarahub.fyi`）的下载清单同步、生产部署与公网分发验收尚未执行，真实 Windows 桌面 UAC 交互仍待实机复验。[桌面构建工作流](./.github/workflows/capybara-desktop.yml) · [正式版 0.1.29](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.29)
 
 <a id="local-tun-20261201"></a>
 
