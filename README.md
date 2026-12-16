@@ -1,6 +1,6 @@
 ### 卡皮巴拉桌面 0.1.29 · Windows 本机 TUN 启动修复与一键提权
 
-Windows 本机 TUN 最多等待 60 秒，Wintun 网卡就绪后即可连接。缺少权限时，可在首页点「以管理员身份重启」。[正式版 0.1.29](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.29) 已完成四目标签名构建、原生 TUN 收发校验与 GitHub Release 发布（21 项附件与校验清单已核对）。官网与备用下载站清单尚未同步切换，当前线上下载站仍指向 0.1.28。[下载 0.1.29](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.29) · [排查与发布进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
+Windows 本机 TUN 最多等待 60 秒，Wintun 网卡就绪后即可连接。缺少权限时，可在首页点「以管理员身份重启」。[正式版 0.1.29](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.29) 已完成四目标签名发布，官网主站（`capybarago.uk`、`taige.us`、`app.capybarahub.fyi`）已完成清单同步、生产部署与公网回读验收；备用下载站（`capybarahub.fyi` Cloudflare Pages）部署及 `Verify Capybara Distribution` 独立分发验收待完成 Pages 上传后补跑。[下载 0.1.29](https://github.com/nanashiwang/Xboard/releases/tag/capybara-v0.1.29) · [排查与发布进展](./progress-log.md#win-tun-fix-20261215) · [桌面使用说明](./desktop/capybara/README.md)
 
 ### 卡皮巴拉桌面 0.1.28 · 本机 TUN
 
